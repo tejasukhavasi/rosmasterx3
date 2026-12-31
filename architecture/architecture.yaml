@@ -1,0 +1,157 @@
+# Follow bot architecture. This file is the source; the picture is drawn from it:
+#
+#   .venv/bin/python tools/draw_architecture.py
+#
+# When the design changes: edit this file, raise `version`, redraw, commit both.
+# Draw an older version:
+#   git show <commit>:architecture/architecture.yaml | .venv/bin/python tools/draw_architecture.py - old.svg
+#
+# flow.at     where along the shared edge the arrow sits, 0..1 (default 0.5)
+# rate.basis  measured = timed on this robot / this Mac (say how in `source`)
+#             setting  = what the hardware is configured to deliver
+#             target   = what the design asks for, not yet shown to work
+# state       working / prototype / planned
+# place       [column, row], size [columns, rows]
+
+version: 0
+date: 2026-12-31
+title: Follow bot
+summary: The Mac works out who to follow and where they are. The robot decides whether it is safe to move.
+
+areas:
+  - {id: robot_sense, name: "Robot (Raspberry Pi 5): sensing", colour: teal}
+  - {id: mac, name: "Mac (M2): seeing and deciding who", colour: violet}
+  - {id: robot_drive, name: "Robot (Raspberry Pi 5): moving safely", colour: teal}
+
+blocks:
+  - id: lidar
+    area: robot_sense
+    place: [0, 0]
+    name: Lidar
+    does: Distances all round, one flat slice at leg height
+    rate: {value: "4.7 turns/s", basis: measured, source: "lidar.py on the robot, 4 s, 2026-12-31"}
+    state: working
+  - id: gyro
+    area: robot_sense
+    place: [1, 0]
+    name: Gyro and wheel speeds
+    does: How the robot itself is turning and moving
+    rate: {value: "24 updates/s", basis: measured, source: "rec-130221 motion.json; gyro only, wheels were still"}
+    state: working
+  - id: depth
+    area: robot_sense
+    place: [2, 0]
+    name: Depth camera
+    does: Distance per pixel, blind closer than about 0.6 m
+    rate: {value: "30 fps", basis: setting, source: "orbbec_camera.py stream profile; recorded at 15"}
+    state: working
+  - id: colour
+    area: robot_sense
+    place: [3, 0]
+    name: Colour camera
+    does: 640x480, about 56 degrees wide, often sees only legs
+    rate: {value: "30 fps", basis: setting, source: "orbbec_camera.py stream profile; recorded at 15"}
+    state: working
+  - id: hub
+    area: robot_sense
+    place: [0, 1]
+    size: [4, 1]
+    name: Sensor hub
+    does: Reads every sensor once, stamps the time, streams to the Mac and feeds the robot's own obstacle map
+    rate: {value: "15 sets/s", basis: target, source: "tools/record.py saved 15/s on the robot; live streaming not built"}
+    state: planned
+
+  - id: start
+    area: mac
+    place: [0, 2]
+    name: "You: \"follow XYZ\""
+    does: Qwen checks each person in view against your words a few times, and you confirm
+    rate: {value: "once, 1-2 s", basis: target, source: "3 looks per person at 0.14 s a question; picked at 1.0 s in replays, which leave this delay out"}
+    state: prototype
+  - id: tracker
+    area: mac
+    place: [1, 2]
+    size: [1, 2]
+    name: Tracker
+    does: Holds on to the target by position, distance and movement. Uses looks only to settle doubt. Lidar and depth bridge gaps
+    rate: {value: "15/s (needs 0.14 ms)", basis: target, source: "time per frame measured in replay; live rate follows the hub"}
+    state: prototype
+  - id: finder
+    area: mac
+    place: [2, 2]
+    name: Person finder
+    does: Apple Vision boxes, outline check, and a "look" for each person
+    rate: {value: "up to 60 fps", basis: measured, source: "mac/people_finder, 15 ms median, 24 ms p95, 230 frames"}
+    state: working
+  - id: check
+    area: mac
+    place: [2, 3]
+    name: Qwen identity check
+    does: "Shown pictures of the target and of the others: which is this? No colour words. Late answers still match by track number"
+    rate: {value: "7 questions/s", basis: measured, source: "0.15 s each, 96x192 crops, 150 crops of rec-130221; one person takes 2 questions"}
+    state: prototype
+
+  - id: control
+    area: robot_drive
+    place: [1, 4]
+    name: Motion control
+    does: Turns to the target, keeps the distance you set. Turns on a guess, drives only when sure
+    rate: {value: "30 Hz", basis: target, source: "design; follow_bot.py has an older version tied to the camera"}
+    state: planned
+  - id: gate
+    area: robot_drive
+    place: [2, 4]
+    name: Safety gate
+    does: Only code that may drive. Limits speed by free space, stops if commands go stale (0.3 s)
+    rate: {value: "30+ Hz", basis: target, source: "design"}
+    state: planned
+  - id: motors
+    area: robot_drive
+    place: [3, 4]
+    name: Motor board
+    does: Runs the wheels. Keeps its last command, so silence must never mean "carry on"
+    rate: {value: "on command", basis: setting, source: "Rosmaster_Lib"}
+    state: working
+  - id: obstacles
+    area: robot_drive
+    place: [2, 5]
+    name: Obstacle map
+    does: Free space from lidar and depth, remembered for 1-2 s. No data counts as blocked
+    rate: {value: "30 Hz", basis: target, source: "design; new facts arrive at sensor speed"}
+    state: planned
+
+flows:
+  - {from: lidar, to: hub, carries: scan}
+  - {from: gyro, to: hub, carries: turning}
+  - {from: depth, to: hub, carries: distances}
+  - {from: colour, to: hub, carries: pictures}
+  - {from: hub, to: start, carries: "a few pictures", rate: "over Wi-Fi", wireless: true, at: 0.85}
+  - {from: hub, to: tracker, carries: "depth, scan, turning", rate: "15/s over Wi-Fi", wireless: true}
+  - {from: hub, to: finder, carries: pictures, rate: "15/s over Wi-Fi", wireless: true}
+  - {from: start, to: tracker, carries: target}
+  - {from: finder, to: tracker, carries: people}
+  - {from: tracker, to: check, carries: crop, at: 0.3}
+  - {from: check, to: tracker, carries: "who, 0.3 s late", at: 0.75}
+  - {from: tracker, to: control, carries: "direction, distance, how sure", rate: "15/s over Wi-Fi", wireless: true}
+  - {from: control, to: gate, carries: wish}
+  - {from: gate, to: motors, carries: speed}
+  - {from: obstacles, to: gate, carries: "free space"}
+  - {from: hub, to: obstacles, via: left, carries: "lidar, depth, turning (stays on the robot)"}
+  - {from: motors, to: colour, via: right, carries: "robot moves, view changes", feedback: true}
+
+# Things you can change while it runs, or that the design fixes. `why` is shown under each.
+settings:
+  - name: Follow distance
+    value: "1.2 m to start, change it any time from 0.8 to 3.0 m"
+    why: "People are found in 98% of pictures at 1.0-1.2 m, 80-90% at 0.6-1.0 m. The robot wanders 0.15 m either side."
+  - name: Top speed
+    value: "0.7 m/s, once stopping distance is measured"
+    why: "Keeps up with a stroll. The lidar guard slows it when anything is closer than 0.8 m."
+  - name: Straight ahead for the lidar
+    value: "worked out at the start, about 0 degrees"
+    why: "Compared with the depth camera (mac/lidar_align.py). The old value, 349, was a calibration error."
+
+loops:
+  - {name: Safety loop, path: "hub > obstacle map > safety gate > motors", rate: "30 Hz target", note: "Never leaves the robot. Limited by lidar at 4.7 turns/s where depth cannot see."}
+  - {name: Following loop, path: "camera > person finder > tracker > motion control", rate: "15/s target", note: "Wi-Fi adds 9 ms typical, 26 ms worst (round trip, idle link)."}
+  - {name: Identity loop, path: "tracker > Qwen > tracker", rate: "about 3 people/s measured", note: "Only settles doubt. Following never waits for it."}

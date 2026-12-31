@@ -52,12 +52,15 @@ How it behaves:
 - The depth camera cannot measure closer than about 0.6 m, and gets no reading
   from the small ball or the glossy floor.
 - Matching thresholds were tuned on one recording of one person.
-- Left/right in the lidar view has not been checked for mirroring.
+- Left/right in the lidar view is right: checked against the depth camera (2026-12-31).
+- The lidar guard can miss someone stepping quickly into the robot's path: a full lidar
+  view takes 0.2 s, and it doesn't use the depth camera.
 
 ## Hardware findings
 
 - **Lidar:** RPLIDAR A1, 115200 baud. It needs its own USB cable to the Pi; the
-  motor board does not pass its data on. Forward is lidar angle 349 degrees.
+  motor board does not pass its data on. Forward is lidar angle 0 degrees
+  (the 349 used at first came from a mistake in the calibration tool, since fixed).
 - **Depth camera:** Orbbec Astra Pro Plus. Only the SDK's v1 (`main`) branch
   supports it. Once the SDK has used it, `/dev/video0` disappears until a re-plug
   or reboot, so colour must also come through the SDK.

@@ -79,7 +79,7 @@ CLIP_EDGE = 0.985       # toy cut off by the bottom of the picture: back away
 BACKUP_SPEED = 0.08     # m/s
 BACKUP_S = 2.0          # at most this long (about 16 cm)
 # Lidar: used automatically when /dev/rplidar is present (--no-lidar turns it off).
-LIDAR_FRONT_DEG = 349.0  # lidar angle that points straight ahead (from tools/pi.sh calibrate)
+LIDAR_FRONT_DEG = 0.0    # lidar angle that points straight ahead (mac/lidar_align.py, tools/pi.sh calibrate)
 RADAR_RANGE = 3.0        # m shown in the top-down lidar view on the video
 # Lidar guard. Distances are measured from the lidar,
 # which sits in the middle of the robot, so they include half the robot's length.
@@ -95,7 +95,12 @@ SCAN_REST_S = 1.0       # short rest; the next sweep goes the other way
 SCAN_GIVE_UP_S = 30.0   # then wait quietly until the toy shows up again
 # Following by shape (depth camera): the target is whatever blob of similar
 # distance sits where the target was a moment ago.
-FOLLOW_DIST = 1.2       # m to keep from a person/thing followed by shape
+FOLLOW_DIST = 1.2       # m to keep from a person/thing followed by shape, until changed on the web page
+# Nearest and furthest it can be set to. The robot wanders DIST_DEADBAND either side, so 0.8
+# means 0.65 at worst: just outside the depth camera's blind zone (0.6). Closer than 1.0 people
+# are already missed more often: found in 98% of pictures at 1.0-1.2 m, 80-90% at 0.6-1.0 m,
+# with gaps of up to 0.6 s (pi_reports/rec-130221, checked against the lidar).
+FOLLOW_DIST_MIN, FOLLOW_DIST_MAX = 0.8, 3.0
 DIST_GAIN = 0.6         # m/s per metre of distance error
 DIST_DEADBAND = 0.15    # m
 DEPTH_SLAB_MM = 350     # the target's blob = pixels within this of its last distance
@@ -803,12 +808,20 @@ class FollowBot(object):
         with self.lock:
             self._want_distance = True
 
+    def set_distance(self, metres):
+        """Works at any time, also while driving."""
+        with self.lock:
+            self.target_dist = clamp(metres, FOLLOW_DIST_MIN, FOLLOW_DIST_MAX)
+            self.message = "I'll stay %.1f m away.%s" % (
+                self.target_dist, " Any closer and I'd lose you." if metres < FOLLOW_DIST_MIN - 0.01 else "")
+
     def snapshot(self):
         with self.lock:
             return {"following": self.following, "color": self.color_name if self.mode == "colour" else "",
                     "mode": self.mode, "target": self.target.label if self.target.locked else "",
                     "chosen": bool(self.target.locked or self.target.gallery) if self.mode == "shape" else self.has_color_target,
                     "finder": self.detector_note,
+                    "distance": round(self.target_dist, 2),
                     "speed": self.speed_name, "status": self.status,
                     "message": self.message, "mask": self.show_mask, "battery": self.drive.battery()}
 
@@ -1047,7 +1060,7 @@ class FollowBot(object):
                 if self._want_distance:
                     self._want_distance = False
                     if mode == "shape" and self.target.locked:
-                        self.target_dist = clamp(self.target.dist, 0.7, 3.0)
+                        self.target_dist = clamp(self.target.dist, FOLLOW_DIST_MIN, FOLLOW_DIST_MAX)
                         self.message = "OK, I'll stay %.1f m away." % self.target_dist
                     elif mode == "colour" and det:
                         self.target_size = clamp(det[2] / PROC_W, 0.03, 0.6)
@@ -1214,6 +1227,7 @@ PAGE = """<!doctype html>
   #go{background:#2a9d4a;font-size:1.6rem}
   #go:disabled{background:#3b4a3f;color:#fff8}
   #stop{background:#d62828;font-size:1.6rem}
+  #dist{flex:1;align-self:center;font-size:1.3rem;font-weight:700}
   small, a{opacity:.75;color:#cfe0ff}
 </style></head><body>
 <div id="wrap"><img id="cam" src="/video_feed" alt="robot camera"><div id="dot"></div></div>
@@ -1228,6 +1242,11 @@ PAGE = """<!doctype html>
   <button data-s="bunny">&#128007; Fast</button>
   <button onclick="post('distance')">Stay this far away</button>
 </div>
+<div class="row" id="distrow">
+  <button onclick="nudge(-0.1)" aria-label="Closer">&minus; Closer</button>
+  <div id="dist">&nbsp;</div>
+  <button onclick="nudge(0.1)" aria-label="Further">Further +</button>
+</div>
 <small id="batt"></small> &nbsp; <a href="/lidar">Lidar view</a>
 <script>
 const words = {
@@ -1236,7 +1255,8 @@ const words = {
   waiting0:"Tap what I should follow.", waiting1:"I lost it. Bring it back into view, or tap again.",
   lost:"I can't find it. Tap it again.", "no camera":"My camera is not working."};
 function post(p){ fetch('/api/'+p,{method:'POST'}).then(r=>r.json()).then(show).catch(()=>{}); }
-let msgUntil = 0;
+let msgUntil = 0, metres = null;
+function nudge(d){ if (metres !== null) post('distance/'+(metres+d).toFixed(2)); }
 function show(s){
   let t = words[s.status] || words[s.status+(s.chosen?1:0)] || s.status;
   if (s.message){ t = s.message; }
@@ -1244,6 +1264,9 @@ function show(s){
   document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on', b.dataset.s==s.speed));
   document.getElementById('go').classList.toggle('on', s.following);
   document.getElementById('go').disabled = !s.chosen && !s.following;
+  metres = s.distance;
+  document.getElementById('dist').textContent = s.distance.toFixed(1)+' m';
+  document.getElementById('distrow').style.display = s.mode=='shape' ? '' : 'none';
   document.getElementById('batt').textContent = s.battery ? 'Battery '+s.battery+' V' : '';
 }
 const cam=document.getElementById('cam'), dot=document.getElementById('dot');
@@ -1379,6 +1402,16 @@ def make_app(fb):
     def distance():
         fb.request_distance()
         time.sleep(0.25)
+        return jsonify(fb.snapshot())
+
+    @app.route("/api/distance/<metres>", methods=["POST"])
+    def set_distance(metres):
+        try:
+            metres = float(metres)
+        except ValueError:
+            return jsonify(fb.snapshot()), 400
+        if metres == metres:                # not NaN
+            fb.set_distance(metres)
         return jsonify(fb.snapshot())
 
     return app

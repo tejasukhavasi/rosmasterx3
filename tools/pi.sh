@@ -6,8 +6,10 @@
 #   tools/pi.sh snap     save a camera frame from the running follow bot to pi_reports/
 #   tools/pi.sh diag     collect hardware info from the robot into pi_reports/diag.txt
 #   tools/pi.sh lidar    identify the lidar on /dev/rplidar into pi_reports/lidar.txt
-#   tools/pi.sh calibrate  find the lidar's forward direction: the robot drives 12 cm forward and back,
+#   tools/pi.sh calibrate  check the lidar's forward direction: the robot drives 12 cm forward and back,
 #                          so give it 50 cm of clear floor all round. Saved in pi_reports/calibrate.txt
+#   tools/pi.sh stop-test [speeds]  measure real speed and stopping distance. Drives! Needs 3 m of clear
+#                          floor and a wall ahead; "stop-test look" checks the space without moving. Saved in pi_reports/stop_test-<time>.txt and .json
 #   tools/pi.sh depth-setup  build Orbbec's depth-camera SDK on the robot and test it (10+ minutes,
 #                          needs internet on the robot). Log in pi_reports/depth_setup.txt
 #   tools/pi.sh backup   copy the robot's own files (Yahboom app, motor library, device rules) to pi_backup/
@@ -87,13 +89,13 @@ sudo debsums -s 2>&1 | head -200; echo "== done"' 2>&1 | tee "$OUT/health.txt"
     echo "Saved pi_reports/health.txt"
     ;;
 record)
-    # tools/pi.sh record [seconds] [frames per second]
+    # tools/pi.sh record [seconds] [frames per second] [beep at these seconds, e.g. 10,25,35]
     deploy || exit 1
     scp -q "$REPO/tools/record.py" "$PI:/tmp/" || exit 1
     ssh "$PI" 'pkill -INT -f "python3.*[f]ollow_bot" && sleep 2'
-    ssh "$PI" "cd $REMOTE_DIR && python3 -u /tmp/record.py ${2:-12} ${3:-6} 2>&1" | grep --line-buffered "^##\|Traceback\|Error" | cut -c1-200
+    ssh "$PI" "cd $REMOTE_DIR && python3 -u /tmp/record.py ${2:-12} ${3:-6} $4 2>&1" | grep --line-buffered "^##\|Traceback\|Error" | cut -c1-200
     R="$OUT/rec-$(date +%H%M%S)"; mkdir -p "$R"
-    ssh "$PI" 'tar czf - -C /tmp/rec .' | tar xzf - -C "$R" && echo "Saved $(ls "$R" | wc -l | tr -d ' ') files to ${R#$REPO/}"
+    ssh "$PI" 'tar czf - -C /dev/shm/rec .' | tar xzf - -C "$R" && echo "Saved $(ls "$R" | wc -l | tr -d ' ') files to ${R#$REPO/}"
     ;;
 probe)
     ssh "$PI" 'python3 - <<PY
@@ -135,6 +137,16 @@ calibrate)
     ssh "$PI" 'pkill -INT -f "python3.*[f]ollow_bot" && sleep 2'
     ssh -tt "$PI" "cd $REMOTE_DIR && bash kill_rosmaster.sh >/dev/null 2>&1; python3 -u /tmp/lidar_calibrate.py" 2>&1 | tee "$OUT/calibrate.txt"
     echo "Saved pi_reports/calibrate.txt"
+    ;;
+stop-test)
+    deploy || exit 1
+    shift
+    scp -q "$REPO/tools/stop_test.py" "$PI:/tmp/" || exit 1
+    ssh "$PI" 'pkill -INT -f "python3.*[f]ollow_bot" && sleep 2; rm -f /dev/shm/stop_test.json'
+    R="$OUT/stop_test-$(date +%H%M%S)"
+    ssh -tt "$PI" "cd $REMOTE_DIR && bash kill_rosmaster.sh >/dev/null 2>&1; python3 -u /tmp/stop_test.py $*" 2>&1 | tee "$R.txt"
+    [ "$1" = look ] && { rm -f "$R.txt"; exit; }
+    scp -q "$PI:/dev/shm/stop_test.json" "$R.json" && echo "Saved ${R#$REPO/}.txt and .json"
     ;;
 scan)
     deploy || exit 1

@@ -73,3 +73,6 @@ yarn-error.log*
 # Logs and camera frames pulled from the robot by tools/pi.sh
 pi_reports/
 pi_backup/
+
+# Built from mac/people_finder.swift
+mac/people_finder

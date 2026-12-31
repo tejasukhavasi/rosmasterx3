@@ -1,0 +1,221 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1700 1690" width="1700" height="1690" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Follow bot architecture v0</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6b7385"/></marker><marker id="wifi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c07a12"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<rect x="98" y="142" width="1504" height="412" rx="14" fill="#eef7f6"/>
+<text x="114.0" y="167.0" font-size="15" fill="#2b7f78" font-weight="600" text-anchor="start">Robot (Raspberry Pi 5): sensing</text>
+<rect x="98" y="608" width="1504" height="412" rx="14" fill="#f4f1fb"/>
+<text x="114.0" y="633.0" font-size="15" fill="#6a4fb3" font-weight="600" text-anchor="start">Mac (M2): seeing and deciding who</text>
+<rect x="98" y="1074" width="1504" height="412" rx="14" fill="#eef7f6"/>
+<text x="114.0" y="1099.0" font-size="15" fill="#2b7f78" font-weight="600" text-anchor="start">Robot (Raspberry Pi 5): moving safely</text>
+<polyline points="265.0,322.0 265.0,400.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="655.0,322.0 655.0,400.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="1045.0,322.0 1045.0,400.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="1435.0,322.0 1435.0,400.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="366.5,538.0 366.5,650.0" fill="none" stroke="#c07a12" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#wifi)" stroke-linejoin="round"/>
+<polyline points="655.0,538.0 655.0,650.0" fill="none" stroke="#c07a12" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#wifi)" stroke-linejoin="round"/>
+<polyline points="1045.0,538.0 1045.0,650.0" fill="none" stroke="#c07a12" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#wifi)" stroke-linejoin="round"/>
+<polyline points="410.0,719.0 510.0,719.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="900.0,719.0 800.0,719.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="800.0,907.4 900.0,907.4" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="900.0,969.5 800.0,969.5" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="655.0,1004.0 655.0,1116.0" fill="none" stroke="#c07a12" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#wifi)" stroke-linejoin="round"/>
+<polyline points="800.0,1185.0 900.0,1185.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="1190.0,1185.0 1290.0,1185.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="1045.0,1332.0 1045.0,1254.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="120.0,469.0 44.0,469.0 44.0,1401.0 900.0,1401.0" fill="none" stroke="#6b7385" stroke-width="2" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<polyline points="1580.0,1185.0 1656.0,1185.0 1656.0,253.0 1580.0,253.0" fill="none" stroke="#6b7385" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round" marker-end="url(#arrow)" stroke-linejoin="round"/>
+<g><title>Lidar: 4.7 turns/s (measured). lidar.py on the robot, 4 s, 2026-12-31</title>
+<rect x="120" y="184" width="290" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6"/>
+<text x="134.0" y="209.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Lidar</text>
+<text x="398.0" y="208.0" font-size="11" fill="#5b6272" text-anchor="end">working</text>
+<text x="134.0" y="230.0" font-size="12.5" fill="#5b6272" text-anchor="start">Distances all round, one flat slice at leg</text>
+<text x="134.0" y="246.0" font-size="12.5" fill="#5b6272" text-anchor="start">height</text>
+<rect x="132" y="291" width="160.2" height="22" rx="11" fill="#1c7c43"/>
+<text x="142.0" y="306.0" font-size="12" fill="#ffffff" font-weight="600" text-anchor="start">4.7 turns/s · measured</text>
+</g>
+<g><title>Gyro and wheel speeds: 24 updates/s (measured). rec-130221 motion.json; gyro only, wheels were still</title>
+<rect x="510" y="184" width="290" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6"/>
+<text x="524.0" y="209.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Gyro and wheel speeds</text>
+<text x="788.0" y="208.0" font-size="11" fill="#5b6272" text-anchor="end">working</text>
+<text x="524.0" y="230.0" font-size="12.5" fill="#5b6272" text-anchor="start">How the robot itself is turning and moving</text>
+<rect x="522" y="291" width="170.6" height="22" rx="11" fill="#1c7c43"/>
+<text x="532.0" y="306.0" font-size="12" fill="#ffffff" font-weight="600" text-anchor="start">24 updates/s · measured</text>
+</g>
+<g><title>Depth camera: 30 fps (setting). orbbec_camera.py stream profile; recorded at 15</title>
+<rect x="900" y="184" width="290" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6"/>
+<text x="914.0" y="209.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Depth camera</text>
+<text x="1178.0" y="208.0" font-size="11" fill="#5b6272" text-anchor="end">working</text>
+<text x="914.0" y="230.0" font-size="12.5" fill="#5b6272" text-anchor="start">Distance per pixel, blind closer than about</text>
+<text x="914.0" y="246.0" font-size="12.5" fill="#5b6272" text-anchor="start">0.6 m</text>
+<rect x="912" y="291" width="110.8" height="22" rx="11" fill="#dfe4ec"/>
+<text x="922.0" y="306.0" font-size="12" fill="#2f3a4d" font-weight="600" text-anchor="start">30 fps · setting</text>
+</g>
+<g><title>Colour camera: 30 fps (setting). orbbec_camera.py stream profile; recorded at 15</title>
+<rect x="1290" y="184" width="290" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6"/>
+<text x="1304.0" y="209.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Colour camera</text>
+<text x="1568.0" y="208.0" font-size="11" fill="#5b6272" text-anchor="end">working</text>
+<text x="1304.0" y="230.0" font-size="12.5" fill="#5b6272" text-anchor="start">640x480, about 56 degrees wide, often sees</text>
+<text x="1304.0" y="246.0" font-size="12.5" fill="#5b6272" text-anchor="start">only legs</text>
+<rect x="1302" y="291" width="110.8" height="22" rx="11" fill="#dfe4ec"/>
+<text x="1312.0" y="306.0" font-size="12" fill="#2f3a4d" font-weight="600" text-anchor="start">30 fps · setting</text>
+</g>
+<g><title>Sensor hub: 15 sets/s (target). tools/record.py saved 15/s on the robot; live streaming not built</title>
+<rect x="120" y="400" width="1460" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6" stroke-dasharray="3 4"/>
+<text x="134.0" y="425.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Sensor hub</text>
+<text x="1568.0" y="424.0" font-size="11" fill="#5b6272" text-anchor="end">planned</text>
+<text x="134.0" y="446.0" font-size="12.5" fill="#5b6272" text-anchor="start">Reads every sensor once, stamps the time, streams to the Mac and feeds the robot&#x27;s own obstacle map</text>
+<rect x="132" y="507" width="128.4" height="22" rx="11" fill="#fff1d6"/>
+<text x="142.0" y="522.0" font-size="12" fill="#8a5300" font-weight="600" text-anchor="start">15 sets/s · target</text>
+</g>
+<g><title>You: &quot;follow XYZ&quot;: once, 1-2 s (target). 3 looks per person at 0.14 s a question; picked at 1.0 s in replays, which leave this delay out</title>
+<rect x="120" y="650" width="290" height="138" rx="9" fill="#ffffff" stroke="#6a4fb3" stroke-width="1.6" stroke-dasharray="9 4"/>
+<text x="134.0" y="675.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">You: &quot;follow XYZ&quot;</text>
+<text x="398.0" y="674.0" font-size="11" fill="#5b6272" text-anchor="end">prototype</text>
+<text x="134.0" y="696.0" font-size="12.5" fill="#5b6272" text-anchor="start">Qwen checks each person in view against</text>
+<text x="134.0" y="712.0" font-size="12.5" fill="#5b6272" text-anchor="start">your words a few times, and you confirm</text>
+<rect x="132" y="757" width="139.3" height="22" rx="11" fill="#fff1d6"/>
+<text x="142.0" y="772.0" font-size="12" fill="#8a5300" font-weight="600" text-anchor="start">once, 1-2 s · target</text>
+</g>
+<g><title>Tracker: 15/s (needs 0.14 ms) (target). time per frame measured in replay; live rate follows the hub</title>
+<rect x="510" y="650" width="290" height="354" rx="9" fill="#ffffff" stroke="#6a4fb3" stroke-width="1.6" stroke-dasharray="9 4"/>
+<text x="524.0" y="675.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Tracker</text>
+<text x="788.0" y="674.0" font-size="11" fill="#5b6272" text-anchor="end">prototype</text>
+<text x="524.0" y="696.0" font-size="12.5" fill="#5b6272" text-anchor="start">Holds on to the target by position, distance</text>
+<text x="524.0" y="712.0" font-size="12.5" fill="#5b6272" text-anchor="start">and movement. Uses looks only to settle</text>
+<text x="524.0" y="728.0" font-size="12.5" fill="#5b6272" text-anchor="start">doubt. Lidar and depth bridge gaps</text>
+<rect x="522" y="973" width="193.5" height="22" rx="11" fill="#fff1d6"/>
+<text x="532.0" y="988.0" font-size="12" fill="#8a5300" font-weight="600" text-anchor="start">15/s (needs 0.14 ms) · target</text>
+</g>
+<g><title>Person finder: up to 60 fps (measured). mac/people_finder, 15 ms median, 24 ms p95, 230 frames</title>
+<rect x="900" y="650" width="290" height="138" rx="9" fill="#ffffff" stroke="#6a4fb3" stroke-width="1.6"/>
+<text x="914.0" y="675.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Person finder</text>
+<text x="1178.0" y="674.0" font-size="11" fill="#5b6272" text-anchor="end">working</text>
+<text x="914.0" y="696.0" font-size="12.5" fill="#5b6272" text-anchor="start">Apple Vision boxes, outline check, and a</text>
+<text x="914.0" y="712.0" font-size="12.5" fill="#5b6272" text-anchor="start">&quot;look&quot; for each person</text>
+<rect x="912" y="757" width="160.7" height="22" rx="11" fill="#1c7c43"/>
+<text x="922.0" y="772.0" font-size="12" fill="#ffffff" font-weight="600" text-anchor="start">up to 60 fps · measured</text>
+</g>
+<g><title>Qwen identity check: 7 questions/s (measured). 0.15 s each, 96x192 crops, 150 crops of rec-130221; one person takes 2 questions</title>
+<rect x="900" y="866" width="290" height="138" rx="9" fill="#ffffff" stroke="#6a4fb3" stroke-width="1.6" stroke-dasharray="9 4"/>
+<text x="914.0" y="891.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Qwen identity check</text>
+<text x="1178.0" y="890.0" font-size="11" fill="#5b6272" text-anchor="end">prototype</text>
+<text x="914.0" y="912.0" font-size="12.5" fill="#5b6272" text-anchor="start">Shown pictures of the target and of the</text>
+<text x="914.0" y="928.0" font-size="12.5" fill="#5b6272" text-anchor="start">others: which is this? No colour words. Late</text>
+<text x="914.0" y="944.0" font-size="12.5" fill="#5b6272" text-anchor="start">answers still match by track number</text>
+<rect x="912" y="973" width="174.4" height="22" rx="11" fill="#1c7c43"/>
+<text x="922.0" y="988.0" font-size="12" fill="#ffffff" font-weight="600" text-anchor="start">7 questions/s · measured</text>
+</g>
+<g><title>Motion control: 30 Hz (target). design; follow_bot.py has an older version tied to the camera</title>
+<rect x="510" y="1116" width="290" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6" stroke-dasharray="3 4"/>
+<text x="524.0" y="1141.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Motion control</text>
+<text x="788.0" y="1140.0" font-size="11" fill="#5b6272" text-anchor="end">planned</text>
+<text x="524.0" y="1162.0" font-size="12.5" fill="#5b6272" text-anchor="start">Turns to the target, keeps the distance you</text>
+<text x="524.0" y="1178.0" font-size="12.5" fill="#5b6272" text-anchor="start">set. Turns on a guess, drives only when</text>
+<text x="524.0" y="1194.0" font-size="12.5" fill="#5b6272" text-anchor="start">sure</text>
+<rect x="522" y="1223" width="103.2" height="22" rx="11" fill="#fff1d6"/>
+<text x="532.0" y="1238.0" font-size="12" fill="#8a5300" font-weight="600" text-anchor="start">30 Hz · target</text>
+</g>
+<g><title>Safety gate: 30+ Hz (target). design</title>
+<rect x="900" y="1116" width="290" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6" stroke-dasharray="3 4"/>
+<text x="914.0" y="1141.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Safety gate</text>
+<text x="1178.0" y="1140.0" font-size="11" fill="#5b6272" text-anchor="end">planned</text>
+<text x="914.0" y="1162.0" font-size="12.5" fill="#5b6272" text-anchor="start">Only code that may drive. Limits speed by</text>
+<text x="914.0" y="1178.0" font-size="12.5" fill="#5b6272" text-anchor="start">free space, stops if commands go stale (0.3</text>
+<text x="914.0" y="1194.0" font-size="12.5" fill="#5b6272" text-anchor="start">s)</text>
+<rect x="912" y="1223" width="110.3" height="22" rx="11" fill="#fff1d6"/>
+<text x="922.0" y="1238.0" font-size="12" fill="#8a5300" font-weight="600" text-anchor="start">30+ Hz · target</text>
+</g>
+<g><title>Motor board: on command (setting). Rosmaster_Lib</title>
+<rect x="1290" y="1116" width="290" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6"/>
+<text x="1304.0" y="1141.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Motor board</text>
+<text x="1568.0" y="1140.0" font-size="11" fill="#5b6272" text-anchor="end">working</text>
+<text x="1304.0" y="1162.0" font-size="12.5" fill="#5b6272" text-anchor="start">Runs the wheels. Keeps its last command, so</text>
+<text x="1304.0" y="1178.0" font-size="12.5" fill="#5b6272" text-anchor="start">silence must never mean &quot;carry on&quot;</text>
+<rect x="1302" y="1223" width="142.6" height="22" rx="11" fill="#dfe4ec"/>
+<text x="1312.0" y="1238.0" font-size="12" fill="#2f3a4d" font-weight="600" text-anchor="start">on command · setting</text>
+</g>
+<g><title>Obstacle map: 30 Hz (target). design; new facts arrive at sensor speed</title>
+<rect x="900" y="1332" width="290" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6" stroke-dasharray="3 4"/>
+<text x="914.0" y="1357.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Obstacle map</text>
+<text x="1178.0" y="1356.0" font-size="11" fill="#5b6272" text-anchor="end">planned</text>
+<text x="914.0" y="1378.0" font-size="12.5" fill="#5b6272" text-anchor="start">Free space from lidar and depth,</text>
+<text x="914.0" y="1394.0" font-size="12.5" fill="#5b6272" text-anchor="start">remembered for 1-2 s. No data counts as</text>
+<text x="914.0" y="1410.0" font-size="12.5" fill="#5b6272" text-anchor="start">blocked</text>
+<rect x="912" y="1439" width="103.2" height="22" rx="11" fill="#fff1d6"/>
+<text x="922.0" y="1454.0" font-size="12" fill="#8a5300" font-weight="600" text-anchor="start">30 Hz · target</text>
+</g>
+<rect x="246.6" y="351.5" width="36.9" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="265.0" y="364.5" font-size="12" fill="#1f2430" text-anchor="middle">scan</text>
+<rect x="629.6" y="351.5" width="50.8" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="655.0" y="364.5" font-size="12" fill="#1f2430" text-anchor="middle">turning</text>
+<rect x="1012.9" y="351.5" width="64.2" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="1045.0" y="364.5" font-size="12" fill="#1f2430" text-anchor="middle">distances</text>
+<rect x="1406.2" y="351.5" width="57.5" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="1435.0" y="364.5" font-size="12" fill="#1f2430" text-anchor="middle">pictures</text>
+<rect x="322.3" y="565.0" width="88.5" height="34" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="366.5" y="578.0" font-size="12" fill="#1f2430" text-anchor="middle">a few pictures</text>
+<text x="366.5" y="593.0" font-size="12" fill="#8a5300" text-anchor="middle">over Wi-Fi</text>
+<rect x="593.7" y="565.0" width="122.6" height="34" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="655.0" y="578.0" font-size="12" fill="#1f2430" text-anchor="middle">depth, scan, turning</text>
+<text x="655.0" y="593.0" font-size="12" fill="#8a5300" text-anchor="middle">15/s over Wi-Fi</text>
+<rect x="995.8" y="565.0" width="98.3" height="34" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="1045.0" y="578.0" font-size="12" fill="#1f2430" text-anchor="middle">pictures</text>
+<text x="1045.0" y="593.0" font-size="12" fill="#8a5300" text-anchor="middle">15/s over Wi-Fi</text>
+<rect x="438.0" y="695.5" width="44.1" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="460.0" y="708.5" font-size="12" fill="#1f2430" text-anchor="middle">target</text>
+<rect x="826.4" y="695.5" width="47.2" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="850.0" y="708.5" font-size="12" fill="#1f2430" text-anchor="middle">people</text>
+<rect x="831.6" y="883.9" width="36.9" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="850.0" y="896.9" font-size="12" fill="#1f2430" text-anchor="middle">crop</text>
+<rect x="805.5" y="946.0" width="89.0" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="850.0" y="959.0" font-size="12" fill="#1f2430" text-anchor="middle">who, 0.3 s late</text>
+<rect x="568.2" y="1031.0" width="173.7" height="34" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="655.0" y="1044.0" font-size="12" fill="#1f2430" text-anchor="middle">direction, distance, how sure</text>
+<text x="655.0" y="1059.0" font-size="12" fill="#8a5300" text-anchor="middle">15/s over Wi-Fi</text>
+<rect x="833.1" y="1161.5" width="33.8" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="850.0" y="1174.5" font-size="12" fill="#1f2430" text-anchor="middle">wish</text>
+<rect x="1218.2" y="1161.5" width="43.6" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="1240.0" y="1174.5" font-size="12" fill="#1f2430" text-anchor="middle">speed</text>
+<rect x="1009.5" y="1283.5" width="71.0" height="19" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="1045.0" y="1296.5" font-size="12" fill="#1f2430" text-anchor="middle">free space</text>
+<rect x="3.1" y="903.0" width="81.8" height="64" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="44.0" y="916.0" font-size="12" fill="#1f2430" text-anchor="middle">lidar, depth,</text>
+<text x="44.0" y="931.0" font-size="12" fill="#1f2430" text-anchor="middle">turning</text>
+<text x="44.0" y="946.0" font-size="12" fill="#1f2430" text-anchor="middle">(stays on the</text>
+<text x="44.0" y="961.0" font-size="12" fill="#1f2430" text-anchor="middle">robot)</text>
+<rect x="1613.8" y="702.0" width="84.4" height="34" rx="4" fill="#ffffff" fill-opacity="0.93"/>
+<text x="1656.0" y="715.0" font-size="12" fill="#1f2430" text-anchor="middle">robot moves,</text>
+<text x="1656.0" y="730.0" font-size="12" fill="#1f2430" text-anchor="middle">view changes</text>
+<text x="98.0" y="46.0" font-size="26" fill="#1f2430" font-weight="600" text-anchor="start">Follow bot architecture v0</text>
+<text x="98.0" y="72.0" font-size="14" fill="#5b6272" text-anchor="start">The Mac works out who to follow and where they are. The robot decides whether it is safe to move.</text>
+<text x="1602.0" y="46.0" font-size="13" fill="#5b6272" text-anchor="end">2026-12-31</text>
+<rect x="98.0" y="91" width="77.0" height="22" rx="11" fill="#1c7c43"/><text x="108.0" y="106.0" font-size="12" fill="#ffffff" font-weight="600" text-anchor="start">measured</text>
+<rect x="185.0" y="91" width="120.7" height="22" rx="11" fill="#dfe4ec"/><text x="195.0" y="106.0" font-size="12" fill="#2f3a4d" font-weight="600" text-anchor="start">hardware setting</text>
+<rect x="315.7" y="91" width="143.1" height="22" rx="11" fill="#fff1d6"/><text x="325.7" y="106.0" font-size="12" fill="#8a5300" font-weight="600" text-anchor="start">target, not shown yet</text>
+<rect x="484.9" y="94" width="26" height="16" rx="4" fill="#fff" stroke="#5b6272" stroke-width="1.6" stroke-dasharray=""/><text x="517.9" y="106.0" font-size="12" fill="#5b6272" text-anchor="start">working</text>
+<rect x="581.8" y="94" width="26" height="16" rx="4" fill="#fff" stroke="#5b6272" stroke-width="1.6" stroke-dasharray="9 4"/><text x="614.8" y="106.0" font-size="12" fill="#5b6272" text-anchor="start">prototype</text>
+<rect x="689.0" y="94" width="26" height="16" rx="4" fill="#fff" stroke="#5b6272" stroke-width="1.6" stroke-dasharray="3 4"/><text x="722.0" y="106.0" font-size="12" fill="#5b6272" text-anchor="start">planned</text>
+<line x1="791.9" y1="102" x2="831.9" y2="102" stroke="#c07a12" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#wifi)"/><text x="841.9" y="106.0" font-size="12" fill="#5b6272" text-anchor="start">over Wi-Fi</text>
+<text x="98.0" y="1528.0" font-size="14" fill="#1f2430" font-weight="600" text-anchor="start">Safety loop: 30 Hz target</text>
+<text x="98.0" y="1546.0" font-size="12.5" fill="#1f2430" text-anchor="start">hub &gt; obstacle map &gt; safety gate &gt; motors</text>
+<text x="98.0" y="1564.0" font-size="12.5" fill="#5b6272" text-anchor="start">Never leaves the robot. Limited by lidar at 4.7 turns/s where depth cannot see.</text>
+<text x="599.3" y="1528.0" font-size="14" fill="#1f2430" font-weight="600" text-anchor="start">Following loop: 15/s target</text>
+<text x="599.3" y="1546.0" font-size="12.5" fill="#1f2430" text-anchor="start">camera &gt; person finder &gt; tracker &gt; motion control</text>
+<text x="599.3" y="1564.0" font-size="12.5" fill="#5b6272" text-anchor="start">Wi-Fi adds 9 ms typical, 26 ms worst (round trip, idle link).</text>
+<text x="1100.7" y="1528.0" font-size="14" fill="#1f2430" font-weight="600" text-anchor="start">Identity loop: about 3 people/s measured</text>
+<text x="1100.7" y="1546.0" font-size="12.5" fill="#1f2430" text-anchor="start">tracker &gt; Qwen &gt; tracker</text>
+<text x="1100.7" y="1564.0" font-size="12.5" fill="#5b6272" text-anchor="start">Only settles doubt. Following never waits for it.</text>
+<text x="98.0" y="1604.0" font-size="14" fill="#1f2430" font-weight="600" text-anchor="start">Setting: Follow distance</text>
+<text x="98.0" y="1622.0" font-size="12.5" fill="#1f2430" text-anchor="start">1.2 m to start, change it any time from 0.8 to 3.0 m</text>
+<text x="98.0" y="1640.0" font-size="12.5" fill="#5b6272" text-anchor="start">People are found in 98% of pictures at 1.0-1.2 m, 80-90% at 0.6-1.0 m. The robot</text>
+<text x="98.0" y="1658.0" font-size="12.5" fill="#5b6272" text-anchor="start">wanders 0.15 m either side.</text>
+<text x="599.3" y="1604.0" font-size="14" fill="#1f2430" font-weight="600" text-anchor="start">Setting: Top speed</text>
+<text x="599.3" y="1622.0" font-size="12.5" fill="#1f2430" text-anchor="start">0.7 m/s, once stopping distance is measured</text>
+<text x="599.3" y="1640.0" font-size="12.5" fill="#5b6272" text-anchor="start">Keeps up with a stroll. The lidar guard slows it when anything is closer than 0.8</text>
+<text x="599.3" y="1658.0" font-size="12.5" fill="#5b6272" text-anchor="start">m.</text>
+<text x="1100.7" y="1604.0" font-size="14" fill="#1f2430" font-weight="600" text-anchor="start">Setting: Straight ahead for the lidar</text>
+<text x="1100.7" y="1622.0" font-size="12.5" fill="#1f2430" text-anchor="start">worked out at the start, about 0 degrees</text>
+<text x="1100.7" y="1640.0" font-size="12.5" fill="#5b6272" text-anchor="start">Compared with the depth camera (mac/lidar_align.py). The old value, 349, was a</text>
+<text x="1100.7" y="1658.0" font-size="12.5" fill="#5b6272" text-anchor="start">calibration error.</text>
+</svg>
