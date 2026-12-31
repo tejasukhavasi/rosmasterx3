@@ -33,8 +33,9 @@ SPEEDS = (0.15, 0.3, 0.5, 0.7)
 TOP = 0.8               # m/s, never told to go faster than this
 REPEATS = 2
 END_GAP = 0.50          # m from the lidar (middle of the robot) to the wall that must be left over
-START_S = 0.6           # getting up to speed; not counted as steady driving
-STEADY_S, STEADY_M = 0.9, 0.5       # steady driving wanted before the stop: at least this long and this far
+START_S = 1.1           # getting up to speed; not counted as steady driving. The wheels need 0.7-1.0 s for 80%
+START_LAG_S = 0.3       # that slow start costs at least this much of the way (0.4-0.55 s measured)
+STEADY_S, STEADY_M = 0.7, 0.5       # steady driving wanted before the stop: at least this long and this far
 SETTLE_S = 1.8          # standing still after the stop, to measure where it ended up
 BACK_SPEED = 0.15       # m/s
 BACK_GAP = 0.45         # m that must stay free behind (from the lidar)
@@ -44,6 +45,7 @@ LIDAR_DEAD_S = 0.15     # stop when the lidar sent nothing at all for so long
 STALL_S = 0.25          # the watchdog stops the robot when this program is silent for so long
 VEER_DEG = 12.0
 SAVE = "/dev/shm/stop_test.json"
+LIDAR_GONE = "the lidar stopped sending. Its USB cable may have come loose"
 
 
 class Stop(Exception):
@@ -58,6 +60,11 @@ def room_needed(v):
 
 def drive_time(v):
     return START_S + max(STEADY_S, STEADY_M / v)
+
+
+def room_for_run(v):
+    """Metres to the wall needed at the start for a full run at this speed."""
+    return room_needed(v) + v * (drive_time(v) - START_LAG_S)
 
 
 class Wheels(object):
@@ -139,13 +146,13 @@ class Ruler(object):
 def check(ruler, lidar, wall, last_seen):
     """Raises Stop unless the way to the wall is known to be free."""
     now = time.time()
-    if now - max(lidar.stamp) > LIDAR_DEAD_S:
-        raise Stop("the lidar stopped sending")
+    ahead, _ = lidar.clearance(LANE)
+    if ahead is None or now - max(lidar.stamp) > LIDAR_DEAD_S:
+        raise Stop(LIDAR_GONE)
     if now - last_seen > LIDAR_LATE_S:
         raise Stop("the lidar lost sight of the wall")
-    ahead, _ = lidar.clearance(LANE)
-    if ahead is None or ahead < wall - 0.35:
-        raise Stop("something came between the robot and the wall")
+    if ahead < wall - 0.35:
+        raise Stop("something is %.2f m ahead, between the robot and the wall" % ahead)
 
 
 def forward(wheels, ruler, lidar, bot, v, wall):
@@ -220,7 +227,9 @@ def go_back(wheels, ruler, lidar, wall, home):
             if r:
                 seen, wall, tilt = r
             _, behind = lidar.clearance(LANE)
-            if time.time() - seen > LIDAR_LATE_S or behind is None:
+            if behind is None:
+                raise Stop(LIDAR_GONE)
+            if time.time() - seen > LIDAR_LATE_S:
                 raise Stop("the lidar lost sight of the wall")
             if behind < BACK_GAP:
                 break
@@ -261,19 +270,19 @@ def session(bot, lidar, speeds, runs, watchdog=True):
     try:
         time.sleep(1.5)
         if not lidar.alive():
-            raise Stop("the lidar isn't sending anything")
+            raise Stop(LIDAR_GONE)
         home, tilt = ruler.steady(1.5)
         print("Wall %.2f m ahead, %.0f degrees off square. Battery %.1f V." % (home, tilt, bot.get_battery_voltage()), flush=True)
         if abs(tilt) > 15:
             raise Stop("turn the robot to face the wall squarely")
         for v in speeds:
-            if home < room_needed(v) + v * drive_time(v):
+            if home < room_for_run(v):
                 print("Skipping %.2f m/s: needs %.1f m to the wall, there is %.1f m." % (
-                    v, room_needed(v) + v * drive_time(v), home), flush=True)
+                    v, room_for_run(v), home), flush=True)
                 continue
             for n in range(REPEATS):
                 wall, _ = ruler.steady(0.8, home if n or runs else None)
-                if wall < room_needed(v) + v * drive_time(v) - 0.1:
+                if wall < room_for_run(v) - 0.1:
                     raise Stop("it couldn't back up far enough to try again")
                 check(ruler, lidar, wall, ruler.last[0])
                 run = work_out(forward(wheels, ruler, lidar, bot, v, wall))
@@ -304,11 +313,13 @@ def look(lidar):
     print("The way there is %s. Free behind: %s." % (
         "clear" if ahead is not None and ahead > wall - 0.35 else "NOT clear, something is %.2f m away" % (ahead or 0),
         "nothing seen" if behind is None or math.isinf(behind) else "%.2f m" % behind))
-    print("Room for: " + (", ".join("%.2f" % v for v in SPEEDS if wall >= room_needed(v) + v * drive_time(v)) or "none of the speeds")
-          + " m/s. All of them need %.1f m." % max(room_needed(v) + v * drive_time(v) for v in SPEEDS), flush=True)
+    print("Room for: " + (", ".join("%.2f" % v for v in SPEEDS if wall >= room_for_run(v)) or "none of the speeds")
+          + " m/s. All of them need %.1f m." % max(room_for_run(v) for v in SPEEDS), flush=True)
 
 
 def main():
+    if not os.path.exists("/dev/rplidar"):
+        return print("The robot can't find the lidar. Push its USB cable in firmly at both ends, then try again.")
     if sys.argv[1:] == ["look"]:
         from lidar import Lidar
         lidar = Lidar("/dev/rplidar", front_deg=0.0).start()

@@ -145,8 +145,8 @@ settings:
     value: "1.2 m to start, change it any time from 0.8 to 3.0 m"
     why: "People are found in 98% of pictures at 1.0-1.2 m, 80-90% at 0.6-1.0 m. The robot wanders 0.15 m either side."
   - name: Top speed
-    value: "0.7 m/s, once stopping distance is measured"
-    why: "Keeps up with a stroll. The lidar guard slows it when anything is closer than 0.8 m."
+    value: "0.7 m/s"
+    why: "Keeps up with a stroll. Needs about 25 cm to stop: 10 cm rolling (measured), 15 cm while the lidar notices."
   - name: Straight ahead for the lidar
     value: "worked out at the start, about 0 degrees"
     why: "Compared with the depth camera (mac/lidar_align.py). The old value, 349, was a calibration error."

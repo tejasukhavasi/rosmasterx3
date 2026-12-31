@@ -78,13 +78,14 @@ CLIP_EDGE = 0.985       # toy cut off by the bottom of the picture: back away
 # When the toy vanishes while close (or out of the top), back up to widen the view.
 BACKUP_SPEED = 0.08     # m/s
 BACKUP_S = 2.0          # at most this long (about 16 cm)
-# Lidar: used automatically when /dev/rplidar is present (--no-lidar turns it off).
+# Lidar: needed for driving. Without it the robot stands still; --no-lidar drives on the camera alone.
 LIDAR_FRONT_DEG = 0.0    # lidar angle that points straight ahead (mac/lidar_align.py, tools/pi.sh calibrate)
 RADAR_RANGE = 3.0        # m shown in the top-down lidar view on the video
 # Lidar guard. Distances are measured from the lidar,
 # which sits in the middle of the robot, so they include half the robot's length.
 LIDAR_STOP = 0.40       # m. Something this close in the robot's lane: don't move that way
 LIDAR_SLOW = 0.80       # m. Start slowing down from here
+NO_LIDAR = "no lidar"   # status while it sends nothing
 HALF_FOV = 0.55         # rad, roughly half the camera's horizontal field of view
 PREDICT_S = 0.6         # how far ahead to extrapolate the toy's sideways motion
 # Searching for a lost toy: spin on the spot, pausing the moment something
@@ -569,21 +570,23 @@ def depth_cmd(cx, dist, frame_w, target_dist, max_fwd, max_turn):
     return float(vx), float(vz), float(ex)
 
 
-def lidar_guard(vx, front, rear):
-    """Limit forward/backward speed by what the lidar sees. Returns (vx, note).
+def lidar_guard(vx, vz, front, rear):
+    """Limit the speed by what the lidar sees. Returns (vx, vz, note).
 
     front/rear are free distances in metres, or None if the lidar has no data.
-    Without data, driving forward is left to the camera but reversing (which
-    the camera cannot see) is refused.
+    Without data the robot doesn't move at all, not even turning: no data
+    doesn't mean the way is clear.
     """
-    if vx > 0 and front is not None:
+    if front is None or rear is None:
+        return 0.0, 0.0, NO_LIDAR
+    if vx > 0:
         if front <= LIDAR_STOP:
-            return 0.0, "blocked ahead"
+            return 0.0, vz, "blocked ahead"
         if front < LIDAR_SLOW:
-            return vx * (front - LIDAR_STOP) / (LIDAR_SLOW - LIDAR_STOP), ""
-    if vx < 0 and (rear is None or rear <= LIDAR_STOP):
-        return 0.0, "blocked behind"
-    return vx, ""
+            return vx * (front - LIDAR_STOP) / (LIDAR_SLOW - LIDAR_STOP), vz, ""
+    if vx < 0 and rear <= LIDAR_STOP:
+        return 0.0, vz, "blocked behind"
+    return vx, vz, ""
 
 
 def scan_cmd(t, direction):
@@ -654,7 +657,8 @@ class Recovery(object):
 class Drive(object):
     """Thin wrapper over Rosmaster_Lib so the rest can run without the robot."""
 
-    LIGHTS = {"idle": (0, 0, 60), "follow": (0, 120, 0), "search": (120, 90, 0), "backup": (120, 40, 0), "lost": (120, 0, 0)}
+    LIGHTS = {"idle": (0, 0, 60), "follow": (0, 120, 0), "search": (120, 90, 0), "backup": (120, 40, 0), "lost": (120, 0, 0),
+              NO_LIDAR: (120, 0, 0)}
 
     def __init__(self, enabled, invert_turn=False, debug=False):
         self.bot = None
@@ -1038,8 +1042,10 @@ class FollowBot(object):
 
             if self.lidar is not None:
                 front, rear = self.lidar.clearance()
-                vx, guard = lidar_guard(vx, front, rear)
-                if guard:
+                vx, vz, guard = lidar_guard(vx, vz, front, rear)
+                if guard == NO_LIDAR:
+                    status, note = NO_LIDAR, ""
+                elif guard:
                     note = (note + " " + guard).strip()
             key = (status, note.split(" ")[0] if status == "follow" else note)
             if key != shown:                          # one terminal line per change, for debugging
@@ -1253,7 +1259,8 @@ const words = {
   idle0:"Tap what I should follow.", idle1:"Ready. Press GO!",
   follow:"Following!", search:"Lost it. Looking around...", backup:"Too close! Backing up...",
   waiting0:"Tap what I should follow.", waiting1:"I lost it. Bring it back into view, or tap again.",
-  lost:"I can't find it. Tap it again.", "no camera":"My camera is not working."};
+  lost:"I can't find it. Tap it again.", "no camera":"My camera is not working.",
+  "no lidar":"My lidar stopped, so I won't move. Check its USB cable, then restart me."};
 function post(p){ fetch('/api/'+p,{method:'POST'}).then(r=>r.json()).then(show).catch(()=>{}); }
 let msgUntil = 0, metres = null;
 function nudge(d){ if (metres !== null) post('distance/'+(metres+d).toFixed(2)); }
@@ -1452,7 +1459,7 @@ def main():
                     help="how big the toy should look, as a fraction of picture width (bigger = closer)")
     ap.add_argument("--lidar-front", type=float, default=LIDAR_FRONT_DEG, metavar="DEG",
                     help="lidar angle that points straight ahead of the robot (tools/pi.sh calibrate)")
-    ap.add_argument("--no-lidar", action="store_true", help="ignore the lidar even if it is plugged in")
+    ap.add_argument("--no-lidar", action="store_true", help="drive without the lidar, on the camera alone (no check for obstacles)")
     ap.add_argument("--lidar-port", default="/dev/rplidar")
     ap.add_argument("--finder", action="store_true",
                     help="load the person finder (YOLO): GO with nothing tapped then follows the nearest person")
@@ -1467,15 +1474,17 @@ def main():
                          "(bash rosmaster/kill_rosmaster.sh)" % args.camera)
     drive = Drive(enabled=not args.no_motors, invert_turn=args.invert_turn, debug=args.debug)
     lidar = None
-    if args.no_lidar or not os.path.exists(args.lidar_port):
-        print("[follow_bot] lidar off (%s)" % ("--no-lidar" if args.no_lidar else args.lidar_port + " not found"), flush=True)
+    if args.no_lidar or (args.no_motors and not os.path.exists(args.lidar_port)):
+        print("[follow_bot] lidar off (%s)" % ("--no-lidar: only the camera to avoid bumping into things"
+                                               if args.no_lidar else args.lidar_port + " not found"), flush=True)
     else:
         from lidar import Lidar
         try:
             lidar = Lidar(args.lidar_port, front_deg=args.lidar_front).start()
             print("[follow_bot] lidar on, front at %.0f deg" % args.lidar_front, flush=True)
         except Exception as e:
-            print("[follow_bot] lidar NOT available (%s); it will refuse to reverse" % e, flush=True)
+            print("[follow_bot] lidar NOT available (%s). I won't drive without it: "
+                  "check its USB cable, then start me again" % e, flush=True)
             lidar = Lidar(args.lidar_port, front_deg=args.lidar_front)     # never started: reports no data
     fb = FollowBot(cam, drive, target_size=args.target_size, search=not args.no_search, lidar=lidar)
 

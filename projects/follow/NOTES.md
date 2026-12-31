@@ -9,8 +9,8 @@ Paths are relative to `projects/follow/`. Covers work done with Claude on 2026-1
   green highlight, press GO, and it follows. It still loses or re-picks the
   target too often (see "Known problems").
 - **Depth camera:** working through Orbbec's v1 SDK, built on the Pi.
-- **Lidar:** working and calibrated, but `/dev/rplidar` was **missing in the last
-  runs**, so the obstacle guard was off.
+- **Lidar:** working and calibrated. Its USB connection has dropped out before (see
+  "Hardware findings"); moved to another port on 2026-12-31.
 - **SD card:** repaired after filesystem corruption, but still suspect.
 - **Camera stool:** design proposed, nothing modelled or printed. Waiting on
   measurements and a USB power check.
@@ -40,7 +40,9 @@ How it behaves:
 - **Searching:** spins the way the target was heading, about one turn in 4 s,
   and gives up after 30 s. Backs up first if the target was too close.
 - **Lidar guard:** slows from 0.8 m, stops at 0.4 m, and will not reverse into
-  things. Active only when the lidar is detected.
+  things. **No lidar, no driving:** the robot stands still and says so if the lidar is
+  missing at the start, unplugged (stops within 0.1 s) or silent (0.6 s). After a dropout,
+  restart the follow bot. `--no-lidar` drives on the camera alone.
 
 ### Known problems
 
@@ -61,6 +63,22 @@ How it behaves:
 - **Lidar:** RPLIDAR A1, 115200 baud. It needs its own USB cable to the Pi; the
   motor board does not pass its data on. Forward is lidar angle 0 degrees
   (the 349 used at first came from a mistake in the calibration tool, since fixed).
+- **Driving (measured 2026-12-31, `tools/stop_test.py`, two runs at each speed):**
+
+  | Told | Really went | Rolled after the stop | Standing still after |
+  |---|---|---|---|
+  | 0.15 m/s | 0.15 | 1 cm | 0.15 s |
+  | 0.30 m/s | 0.29 | 2 cm | 0.20 s |
+  | 0.50 m/s | 0.49 | 5 cm | 0.25 s |
+  | 0.70 m/s | 0.68 | 9-10 cm | 0.30 s |
+
+  The board's own speed reports agree within about 0.03 m/s. Add up to 0.2 s for the lidar to
+  notice something: about 25 cm in all from 0.7 m/s for something standing still. It starts
+  slowly (80% of its speed after 0.6-1.0 s), which is why a 12 cm calibration drive covers 7 cm.
+- **The lidar's USB connection drops out:** missing on 2026-11-27 and again on 2026-12-31, the
+  second time while driving (`usb 3-1: USB disconnect`), with no power fault logged. Suspect the cable.
+  It held on a new port through two 0.7 m/s runs. Closing it there takes 5 s and logs `0x12 status: -110`; harmless so far.
+- **Lidar speed varies:** 4.7 turns a second in some sessions, 7.1 in others.
 - **Depth camera:** Orbbec Astra Pro Plus. Only the SDK's v1 (`main`) branch
   supports it. Once the SDK has used it, `/dev/video0` disappears until a re-plug
   or reboot, so colour must also come through the SDK.
@@ -108,7 +126,7 @@ not yet known. If it is 600 mA, use a powered hub.
 
 ## Next steps
 
-1. Reconnect the lidar and confirm that `/dev/rplidar` appears.
+1. Secure the lidar's USB cable and check that it stays connected while driving.
 2. Run the USB power check, with the lidar plugged in and the follow bot running:
 
    ```bash
