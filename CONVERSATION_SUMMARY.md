@@ -1,0 +1,121 @@
+# Conversation summary: follow bot and camera stool
+
+Covers work done with Claude on 2026-11-26 (follow bot, robot repair) and
+2026-12-23 (camera and stool design). Written 2026-12-31.
+
+## Where things stand
+
+- **Follow bot:** works on the robot. You tap something in the video, check the
+  green highlight, press GO, and it follows. It still loses or re-picks the
+  target too often (see "Known problems").
+- **Depth camera:** working through Orbbec's v1 SDK, built on the Pi.
+- **Lidar:** working and calibrated, but `/dev/rplidar` was **missing in the last
+  runs**, so the obstacle guard was off.
+- **SD card:** repaired after filesystem corruption, but still suspect.
+- **Camera stool:** design proposed, nothing modelled or printed. Waiting on
+  measurements and a USB power check.
+
+## Follow bot
+
+Run from the Mac with `./tools/pi.sh run`, then open
+`http://yahboom.local:6501`. Ctrl+C stops the robot and copies the log and debug
+pictures into `pi_reports/run-<time>/`. Run `./tools/pi.sh` alone to list every
+command. Do not use `sudo`: OpenCV is installed for the `pi` user only.
+
+| File | Purpose |
+|---|---|
+| `rosmaster/follow_bot.py` | Vision, control loop and web page |
+| `rosmaster/orbbec_camera.py` | Colour and aligned depth through Orbbec's SDK |
+| `rosmaster/lidar.py` | RPLIDAR A1 reader, free distance ahead and behind |
+| `rosmaster/detector.py` | Optional YOLO person finder (`--finder`), off by default |
+| `tools/pi.sh` | Deploy, run, record, diagnose, back up and repair |
+
+How it behaves:
+
+- **Selecting:** a tap picks out the object by distance if the depth camera sees
+  it, otherwise by its patch of colour (needed for the small pink ball).
+- **Following:** keeps 1.2 m away, +/-0.15 m. 0.8 m was tried and reverted.
+- **Identity:** remembers the target's colours and width, and after a loss only
+  accepts something that matches.
+- **Searching:** spins the way the target was heading, about one turn in 4 s,
+  and gives up after 30 s. Backs up first if the target was too close.
+- **Lidar guard:** slows from 0.8 m, stops at 0.4 m, and will not reverse into
+  things. Active only when the lidar is detected.
+
+### Known problems
+
+- In the last logged runs it repeatedly let go of the target and picked it up
+  again. Several re-picks were weak matches (0.46-0.47) that were dropped soon
+  after, so the looser "nearby" rule (`NEARBY_SIM`) is the first thing to look at.
+- Colour matching cannot separate people dressed alike, and depth cannot separate
+  things that touch at the same distance.
+- The depth camera cannot measure closer than about 0.6 m, and gets no reading
+  from the small ball or the glossy floor.
+- Matching thresholds were tuned on one recording of one person.
+- Left/right in the lidar view has not been checked for mirroring.
+
+## Hardware findings
+
+- **Lidar:** RPLIDAR A1, 115200 baud. It needs its own USB cable to the Pi; the
+  motor board does not pass its data on. Forward is lidar angle 349 degrees.
+- **Depth camera:** Orbbec Astra Pro Plus. Only the SDK's v1 (`main`) branch
+  supports it. Once the SDK has used it, `/dev/video0` disappears until a re-plug
+  or reboot, so colour must also come through the SDK.
+- **USB:** the DragonRise device is the gamepad receiver, not Wi-Fi. The follow
+  bot does not use it, so that port can be freed.
+- **Wi-Fi:** the Pi is set to prefer the home network over its own ROSMASTER
+  hotspot. Whether that survives a reboot has not been confirmed.
+- **SD card:** a forced disk check fixed it, leaving 68 fragments in
+  `/lost+found`. The log also showed card communication errors. Plan on a new
+  card, and shut down with `sudo shutdown now`. Robot files were backed up to
+  `pi_backup/` on the Mac (not in git).
+
+## Camera stool design (proposed)
+
+**Goal:** see the surroundings and read facial expressions of people 5-7 ft tall.
+
+**Lens height: about 0.55 m above the floor**, on a stool roughly 400 mm tall.
+Expressions become unreliable beyond about 30 degrees of upward angle. At 0.55 m
+that limit is met at 1.5 m from a 5 ft person, 2.0 m for 6 ft and 2.5 m for 7 ft.
+Distance helps more than height, so the robot should back off to 2-2.5 m to read
+faces. A taller stool would wobble at the wheels' shaking frequency and tip more
+easily.
+
+**Two cameras:**
+
+1. Faces: Pi Camera Module 3 Wide, mounted in portrait and tilted up about 15
+   degrees. Uses the Pi's camera connector, not USB. Needs a Pi 5 ribbon cable of
+   about 500 mm, and changes to the camera lines in `config.txt`.
+2. Awareness: a 4K, 180 degree USB fisheye facing forward, run at 5-10 frames a
+   second. Check that 180 degrees is the horizontal angle, not the diagonal.
+
+**Stool:** two storeys of about 200 mm (fits the Bambu P2S), four splayed hollow
+legs about 18 mm square, a brace ring halfway, PETG or PETG-CF, legs printed lying
+flat. Bolt through the green top plate, not the brass posts that hold the
+electronics board. The legs will block part of the lidar's rear view, and the
+software must ignore those angles or the robot will refuse to reverse.
+
+The stiffness and tipping figures behind this are estimates that assume a 3 kg
+robot, 80 mm wheels and typical PETG.
+
+**USB power:** the Pi 5 gives its USB ports 1.6 A in total with a recognised 5 A
+supply, otherwise 600 mA. The estimated load with the fisheye is 1.0-1.3 A. The
+backed-up `config.txt` does not force the higher limit, and which one applies is
+not yet known. If it is 600 mA, use a powered hub.
+
+## Next steps
+
+1. Reconnect the lidar and confirm that `/dev/rplidar` appears.
+2. Run the USB power check, with the lidar plugged in and the follow bot running:
+
+   ```bash
+   ssh -t pi@yahboom.local 'vcgencmd get_config usb_max_current_enable; vcgencmd bootloader_config | grep PSU; vcgencmd get_throttled; vcgencmd pmic_read_adc EXT5V_V; sudo dmesg | grep -iE "over-?current|voltage"; ls -l /dev/rplidar' | tee pi_reports/power.txt
+   ```
+
+3. Measure for the stool: height of the top plate above the floor, its length and
+   width, free hole positions and diameters, and height of the lidar's top above
+   the plate. Also check access to the Pi's camera connectors, and decide whether
+   drilling the plate is acceptable.
+4. Agree the lens height and two-camera split, then model the stool.
+5. Tune target matching using the saved runs.
+6. Replace the SD card.
