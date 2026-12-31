@@ -2,7 +2,7 @@
 """Which lidar degree points straight ahead? Found by comparing the lidar with the
 depth camera, so it still holds after the lidar has been knocked or refitted.
 
-    .venv/bin/python mac/lidar_align.py pi_reports/rec-130221
+    .venv/bin/python projects/follow/mac/lidar_align.py pi_reports/rec-130221
 """
 import json
 import math

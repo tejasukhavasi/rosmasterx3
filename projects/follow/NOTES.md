@@ -1,6 +1,6 @@
 # Conversation summary: follow bot and camera stool
 
-Covers work done with Claude on 2026-11-26 (follow bot, robot repair) and
+Paths are relative to `projects/follow/`. Covers work done with Claude on 2026-11-26 (follow bot, robot repair) and
 2026-12-23 (camera and stool design). Written 2026-12-31.
 
 ## Where things stand
@@ -24,11 +24,11 @@ command. Do not use `sudo`: OpenCV is installed for the `pi` user only.
 
 | File | Purpose |
 |---|---|
-| `rosmaster/follow_bot.py` | Vision, control loop and web page |
-| `rosmaster/orbbec_camera.py` | Colour and aligned depth through Orbbec's SDK |
-| `rosmaster/lidar.py` | RPLIDAR A1 reader, free distance ahead and behind |
-| `rosmaster/detector.py` | Optional YOLO person finder (`--finder`), off by default |
-| `tools/pi.sh` | Deploy, run, record, diagnose, back up and repair |
+| `robot/follow_bot.py` | Vision, control loop and web page |
+| `robot/orbbec_camera.py` | Colour and aligned depth through Orbbec's SDK |
+| `robot/lidar.py` | RPLIDAR A1 reader, free distance ahead and behind |
+| `robot/detector.py` | Optional YOLO person finder (`--finder`), off by default |
+| `pi.sh` | Deploy, run, record, calibrate (`tools/pi.sh` at the top of the repo: diagnose, back up, repair) |
 
 How it behaves:
 

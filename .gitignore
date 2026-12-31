@@ -74,5 +74,5 @@ yarn-error.log*
 pi_reports/
 pi_backup/
 
-# Built from mac/people_finder.swift
-mac/people_finder
+# Built from projects/follow/mac/people_finder.swift
+projects/follow/mac/people_finder

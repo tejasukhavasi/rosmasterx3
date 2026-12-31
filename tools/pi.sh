@@ -1,65 +1,32 @@
 #!/bin/bash
-# Helper for working on the robot from the Mac. Run from anywhere:
+# Looks after the robot from the Mac: diagnostics, backup, repair, camera setup.
+# Run from anywhere:
 #
-#   tools/pi.sh deploy   copy follow_bot.py and lidar.py to the robot
-#   tools/pi.sh run      deploy, then run the follow bot; its log is saved in pi_reports/follow.log
-#   tools/pi.sh snap     save a camera frame from the running follow bot to pi_reports/
 #   tools/pi.sh diag     collect hardware info from the robot into pi_reports/diag.txt
 #   tools/pi.sh lidar    identify the lidar on /dev/rplidar into pi_reports/lidar.txt
-#   tools/pi.sh calibrate  check the lidar's forward direction: the robot drives 12 cm forward and back,
-#                          so give it 50 cm of clear floor all round. Saved in pi_reports/calibrate.txt
-#   tools/pi.sh stop-test [speeds]  measure real speed and stopping distance. Drives! Needs 3 m of clear
-#                          floor and a wall ahead; "stop-test look" checks the space without moving. Saved in pi_reports/stop_test-<time>.txt and .json
 #   tools/pi.sh depth-setup  build Orbbec's depth-camera SDK on the robot and test it (10+ minutes,
 #                          needs internet on the robot). Log in pi_reports/depth_setup.txt
 #   tools/pi.sh backup   copy the robot's own files (Yahboom app, motor library, device rules) to pi_backup/
 #   tools/pi.sh repair   step 1 of the SD-card repair: report the damage, schedule a disk check, reboot
 #   tools/pi.sh repair2  step 2, after the reboot: fix the package database and the compiler
 #   tools/pi.sh health   check the robot's SD card for corrupted system files (several minutes)
-#   tools/pi.sh record [secs]  record colour + depth + lidar for a few seconds (pi_reports/rec-<time>/)
 #   tools/pi.sh probe    list the AI frameworks and model files on the robot (pi_reports/probe.txt)
 #   tools/pi.sh depth-snap   save a colour picture and a depth picture taken together (pi_reports/depth_snap/)
 #   tools/pi.sh depth-test   run just the depth test (seconds). Summary in pi_reports/depth_test.txt
-#   tools/pi.sh scan     4 seconds of lidar readings into pi_reports/scan.txt (stop the follow bot first)
 #
-# Extra arguments after "run" go to follow_bot.py, e.g.  tools/pi.sh run --no-motors
+# Every other command goes to the project named in PROJECT (follow, unless you say otherwise),
+# e.g.  tools/pi.sh run   is   projects/follow/pi.sh run
 # Set PI=pi@<ip> if yahboom.local does not resolve.
 # Tip: run  ssh-copy-id pi@yahboom.local  once so it stops asking for the password.
 
 PI="${PI:-pi@yahboom.local}"
-REMOTE_DIR="/home/pi/Rosmaster/rosmaster"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$REPO/pi_reports"
+PROJECT="${PROJECT:-follow}"
 mkdir -p "$OUT"
-
-deploy() {
-    scp -q "$REPO/rosmaster/follow_bot.py" "$REPO/rosmaster/lidar.py" "$REPO/rosmaster/orbbec_camera.py" "$REPO/rosmaster/detector.py" "$PI:$REMOTE_DIR/" && echo "Copied the follow bot files to $PI"
-}
+export PI
 
 case "$1" in
-deploy)
-    deploy
-    ;;
-run)
-    shift
-    deploy || exit 1
-    # An earlier copy still running (e.g. in another SSH window) holds the camera.
-    # Ask it to stop politely (SIGINT) so it can stop the wheels; never kill -9.
-    ssh "$PI" 'pkill -INT -f "python3.*[f]ollow_bot" && echo "Stopped a follow bot that was already running" && sleep 2'
-    echo "Running on the robot. Ctrl+C here stops it (and the wheels). Log: pi_reports/follow.log"
-    # -tt so Ctrl+C reaches the robot and follow_bot.py can stop the motors cleanly.
-    ssh -tt "$PI" "cd $REMOTE_DIR && bash kill_rosmaster.sh >/dev/null 2>&1; rm -rf /tmp/follow_frames; python3 -u follow_bot.py --save-frames /tmp/follow_frames $*" 2>&1 | tee "$OUT/follow.log"
-    # Bring back the pictures of whatever it took for the toy during this run.
-    # Bring back the debug pictures: what it locked onto, and the seconds before each loss.
-    R="$OUT/run-$(date +%H%M%S)"; mkdir -p "$R"
-    cp "$OUT/follow.log" "$R/" 2>/dev/null
-    ssh "$PI" 'tar czf - -C /tmp/follow_frames . 2>/dev/null' | tar xzf - -C "$R" 2>/dev/null
-    echo "Saved this run's log and pictures to ${R#$REPO/} ($(ls "$R" | wc -l | tr -d ' ') items)"
-    ;;
-snap)
-    f="$OUT/snap-$(date +%H%M%S).jpg"
-    curl -s -m 8 -o "$f" "http://${PI#*@}:6501/snapshot.jpg" && echo "Saved $f" || echo "Could not fetch a frame. Is follow_bot.py running?"
-    ;;
 backup)
     # Copy the robot-specific files to the Mac (read-only on the robot). Not a full disk image.
     B="$REPO/pi_backup"; mkdir -p "$B"
@@ -87,15 +54,6 @@ echo "== corrupted packaged files (this takes several minutes)"
 dpkg -s debsums >/dev/null 2>&1 || sudo apt-get install -y -qq debsums
 sudo debsums -s 2>&1 | head -200; echo "== done"' 2>&1 | tee "$OUT/health.txt"
     echo "Saved pi_reports/health.txt"
-    ;;
-record)
-    # tools/pi.sh record [seconds] [frames per second] [beep at these seconds, e.g. 10,25,35]
-    deploy || exit 1
-    scp -q "$REPO/tools/record.py" "$PI:/tmp/" || exit 1
-    ssh "$PI" 'pkill -INT -f "python3.*[f]ollow_bot" && sleep 2'
-    ssh "$PI" "cd $REMOTE_DIR && python3 -u /tmp/record.py ${2:-12} ${3:-6} $4 2>&1" | grep --line-buffered "^##\|Traceback\|Error" | cut -c1-200
-    R="$OUT/rec-$(date +%H%M%S)"; mkdir -p "$R"
-    ssh "$PI" 'tar czf - -C /dev/shm/rec .' | tar xzf - -C "$R" && echo "Saved $(ls "$R" | wc -l | tr -d ' ') files to ${R#$REPO/}"
     ;;
 probe)
     ssh "$PI" 'python3 - <<PY
@@ -131,28 +89,6 @@ depth-setup)
     scp -q "$PI:/tmp/depth.png" "$OUT/" 2>/dev/null && echo "Saved pi_reports/depth.png"
     echo "Saved pi_reports/depth_setup.txt"
     ;;
-calibrate)
-    deploy || exit 1
-    scp -q "$REPO/tools/lidar_calibrate.py" "$PI:/tmp/" || exit 1
-    ssh "$PI" 'pkill -INT -f "python3.*[f]ollow_bot" && sleep 2'
-    ssh -tt "$PI" "cd $REMOTE_DIR && bash kill_rosmaster.sh >/dev/null 2>&1; python3 -u /tmp/lidar_calibrate.py" 2>&1 | tee "$OUT/calibrate.txt"
-    echo "Saved pi_reports/calibrate.txt"
-    ;;
-stop-test)
-    deploy || exit 1
-    shift
-    scp -q "$REPO/tools/stop_test.py" "$PI:/tmp/" || exit 1
-    ssh "$PI" 'pkill -INT -f "python3.*[f]ollow_bot" && sleep 2; rm -f /dev/shm/stop_test.json'
-    R="$OUT/stop_test-$(date +%H%M%S)"
-    ssh -tt "$PI" "cd $REMOTE_DIR && bash kill_rosmaster.sh >/dev/null 2>&1; python3 -u /tmp/stop_test.py $*" 2>&1 | tee "$R.txt"
-    [ "$1" = look ] && { rm -f "$R.txt"; exit; }
-    scp -q "$PI:/dev/shm/stop_test.json" "$R.json" && echo "Saved ${R#$REPO/}.txt and .json"
-    ;;
-scan)
-    deploy || exit 1
-    ssh "$PI" "cd $REMOTE_DIR && python3 -u lidar.py" 2>&1 | tee "$OUT/scan.txt"
-    echo "Saved pi_reports/scan.txt"
-    ;;
 lidar)
     scp -q "$REPO/tools/lidar_probe.py" "$PI:/tmp/" && ssh "$PI" "python3 -u /tmp/lidar_probe.py" 2>&1 | tee "$OUT/lidar.txt"
     echo "Saved pi_reports/lidar.txt"
@@ -179,6 +115,9 @@ REMOTE
     echo "Saved pi_reports/diag.txt"
     ;;
 *)
-    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+    P="$REPO/projects/$PROJECT/pi.sh"
+    [ -n "$1" ] && [ -x "$P" ] && exec "$P" "$@"
+    awk 'NR>1 && !/^#/{exit} NR>1' "$0" | sed 's/^# \{0,1\}//'
+    [ -n "$1" ] || for p in "$REPO"/projects/*/pi.sh; do echo; "$p"; done
     ;;
 esac

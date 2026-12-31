@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Draws architecture/architecture.yaml as an SVG picture.
+"""Draws a project's architecture file (projects/<name>/architecture/architecture.yaml) as an SVG picture.
 
-    .venv/bin/python tools/draw_architecture.py                     # architecture/architecture.svg
+    .venv/bin/python tools/draw_architecture.py                     # every project's
     .venv/bin/python tools/draw_architecture.py some.yaml out.svg   # "-" reads from stdin
 
 Knows nothing about the robot: everything shown comes from the YAML file, whose
 comments explain the fields. Stops with a clear message if the file does not add up.
 """
+import glob
 import os
 import sys
 from html import escape
@@ -200,10 +201,20 @@ def draw(a):
                       '<rect width="100%" height="100%" fill="#ffffff"/>'] + under + lines + cards + labels + head + foot + ["</svg>", ""])
 
 
+def main():
+    if len(sys.argv) > 1:
+        src = sys.argv[1]
+        if src == "-" and len(sys.argv) < 3:
+            sys.exit("Say where to draw it:  tools/draw_architecture.py - out.svg")
+        jobs = [(src, sys.argv[2] if len(sys.argv) > 2 else os.path.splitext(src)[0] + ".svg")]
+    else:
+        jobs = [(f, os.path.splitext(f)[0] + ".svg") for f in sorted(glob.glob(os.path.join(ROOT, "projects", "*", "architecture", "*.yaml")))]
+    for src, dst in jobs:
+        data = yaml.safe_load(sys.stdin if src == "-" else open(src, encoding="utf-8"))
+        with open(dst, "w", encoding="utf-8") as fh:
+            fh.write(draw(data))
+        print("Drew %s v%s to %s" % (data["title"], data["version"], os.path.relpath(dst)))
+
+
 if __name__ == "__main__":
-    src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "architecture", "architecture.yaml")
-    dst = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "architecture", "architecture.svg") if src == "-" else os.path.splitext(src)[0] + ".svg"
-    data = yaml.safe_load(sys.stdin if src == "-" else open(src, encoding="utf-8"))
-    with open(dst, "w", encoding="utf-8") as fh:
-        fh.write(draw(data))
-    print("Drew v%s to %s" % (data["version"], dst))
+    main()

@@ -2,7 +2,7 @@
 """Runs ON THE MAC. Replays a labelled recording many ways and prints one line each,
 so a change to the tracker can be judged on more than one lucky run.
 
-    .venv/bin/python mac/evaluate.py pi_reports/rec-130221 [colour] [grey] [no-vlm]
+    .venv/bin/python projects/follow/mac/evaluate.py pi_reports/rec-130221 [colour] [grey] [no-vlm]
 
 right      frames where it follows the right person        (of those where they are in view)
 facing     the same, plus frames where it turns to the right person but is not yet sure

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs ON THE MAC. Does reusing the fixed question text make the VLM faster?
 
-    .venv/bin/python tools/vlm_cache_bench.py [model]
+    .venv/bin/python projects/follow/tools/vlm_cache_bench.py [model]
 
 Text can only be reused if it comes BEFORE the picture, so this compares:
 picture first, text first, text first and reused, then shorter answers and

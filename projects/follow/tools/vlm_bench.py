@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs ON THE MAC. Times a vision-language model on saved robot frames.
 
-    .venv/bin/python tools/vlm_bench.py mlx-community/Qwen3-VL-2B-Instruct-4bit
+    .venv/bin/python projects/follow/tools/vlm_bench.py mlx-community/Qwen3-VL-2B-Instruct-4bit
 
 Three kinds of question, because they cost very different amounts of time:
   box   "where is the person?"            answer is four numbers, about 15 tokens
@@ -26,7 +26,7 @@ import mlx.core as mx
 from mlx_vlm.prompt_utils import apply_chat_template
 from mlx_vlm.utils import prepare_inputs
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 REC = os.path.join(ROOT, "pi_reports", "rec-180603")
 PERSON = {0: (470, 0, 605, 320), 8: (305, 0, 443, 322), 16: (262, 0, 425, 338), 24: (213, 0, 415, 367),
           32: (187, 0, 418, 395), 40: (280, 0, 430, 330), 48: (293, 0, 402, 318), 56: (400, 0, 505, 315),

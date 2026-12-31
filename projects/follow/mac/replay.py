@@ -2,7 +2,7 @@
 """Runs ON THE MAC. Plays a recording from tools/pi.sh record through the tracker
 and, if the recording has labels.json, counts right and wrong.
 
-    .venv/bin/python mac/replay.py pi_reports/rec-130221 "the person in the pink t-shirt" --truth A
+    .venv/bin/python projects/follow/mac/replay.py pi_reports/rec-130221 "the person in the pink t-shirt" --truth A
     options: --start SECONDS   choose the person at this time instead of the beginning
              --grey            throw the colours away first
              --no-vlm          similarity only        --video out.mp4   draw what it did

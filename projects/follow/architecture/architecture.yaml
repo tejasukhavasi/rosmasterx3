@@ -4,7 +4,7 @@
 #
 # When the design changes: edit this file, raise `version`, redraw, commit both.
 # Draw an older version:
-#   git show <commit>:architecture/architecture.yaml | .venv/bin/python tools/draw_architecture.py - old.svg
+#   git show <commit>:projects/follow/architecture/architecture.yaml | .venv/bin/python tools/draw_architecture.py - old.svg
 #
 # flow.at     where along the shared edge the arrow sits, 0..1 (default 0.5)
 # rate.basis  measured = timed on this robot / this Mac (say how in `source`)

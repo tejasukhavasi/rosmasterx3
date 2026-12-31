@@ -1,6 +1,6 @@
 // Runs ON THE MAC. Finds people with macOS's built-in Vision framework.
 //
-//   swiftc -O mac/people_finder.swift -o mac/people_finder
+//   swiftc -O projects/follow/mac/people_finder.swift -o projects/follow/mac/people_finder
 //
 // Reads pictures from stdin, each as a 4-byte little-endian length and then the
 // JPEG bytes. Writes one line of JSON per picture:

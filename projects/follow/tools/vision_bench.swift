@@ -1,7 +1,7 @@
 // Runs ON THE MAC. Times the people/object finders built into macOS (Vision
 // framework) on saved robot frames. Nothing to download.
 //
-//   swiftc -O tools/vision_bench.swift -o /tmp/vision_bench && /tmp/vision_bench [seconds-to-loop]
+//   swiftc -O projects/follow/tools/vision_bench.swift -o /tmp/vision_bench && /tmp/vision_bench [seconds-to-loop]
 //
 // "right" = overlaps the hand-read person box by half or more (same boxes as vlm_bench.py).
 // With a number of seconds it just loops the person finder (to test sharing the Mac with the VLM).
