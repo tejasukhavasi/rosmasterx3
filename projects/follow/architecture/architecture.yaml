@@ -58,8 +58,8 @@ blocks:
     size: [4, 1]
     name: Sensor hub
     does: Reads every sensor once, stamps the time, streams to the Mac and feeds the robot's own obstacle map
-    rate: {value: "15 sets/s", basis: target, source: "tools/record.py saved 15/s on the robot; live streaming not built"}
-    state: planned
+    rate: {value: "15 sets/s", basis: measured, source: "robot/hub.py + link.py to the Mac, 2026-12-31; dips to 9-12/s when the Wi-Fi hiccups. 21-30 depth pictures/s go to the obstacle map"}
+    state: prototype
 
   - id: start
     area: mac
@@ -74,7 +74,7 @@ blocks:
     size: [1, 2]
     name: Tracker
     does: Holds on to the target by position, distance and movement. Uses looks only to settle doubt. Lidar and depth bridge gaps
-    rate: {value: "15/s (needs 0.14 ms)", basis: target, source: "time per frame measured in replay; live rate follows the hub"}
+    rate: {value: "15/s", basis: measured, source: "mac/live.py, 30 ms per picture with the person finder and two people in view"}
     state: prototype
   - id: finder
     area: mac
@@ -95,16 +95,16 @@ blocks:
     area: robot_drive
     place: [1, 4]
     name: Motion control
-    does: Turns to the target, keeps the distance you set. Turns on a guess, drives only when sure
-    rate: {value: "30 Hz", basis: target, source: "design; follow_bot.py has an older version tied to the camera"}
-    state: planned
+    does: Turns to the target, matches their speed, keeps the distance you set. When it loses them, drives to where they were last seen
+    rate: {value: "30 Hz", basis: setting, source: "robot/follow.py, once per camera picture inside hub.py; first driven 2026-12-31"}
+    state: prototype
   - id: gate
     area: robot_drive
     place: [2, 4]
     name: Safety gate
     does: Only code that may drive. Limits speed by free space, stops if commands go stale (0.3 s)
-    rate: {value: "30+ Hz", basis: target, source: "design"}
-    state: planned
+    rate: {value: "40 Hz", basis: measured, source: "robot/safety.py on the robot, wheels still, longest gap 0.03 s, 2026-12-31"}
+    state: prototype
   - id: motors
     area: robot_drive
     place: [3, 4]
@@ -116,9 +116,9 @@ blocks:
     area: robot_drive
     place: [2, 5]
     name: Obstacle map
-    does: Free space from lidar and depth, remembered for 1-2 s. No data counts as blocked
-    rate: {value: "30 Hz", basis: target, source: "design; new facts arrive at sensor speed"}
-    state: planned
+    does: Free space from lidar and depth. Low things stay remembered up to 60 s where the camera can't see them
+    rate: {value: "40 Hz", basis: measured, source: "robot/obstacles.py inside safety.py; depth arrives 30/s, lidar 7 turns/s"}
+    state: prototype
 
 flows:
   - {from: lidar, to: hub, carries: scan}
@@ -152,6 +152,6 @@ settings:
     why: "Compared with the depth camera (mac/lidar_align.py). The old value, 349, was a calibration error."
 
 loops:
-  - {name: Safety loop, path: "hub > obstacle map > safety gate > motors", rate: "30 Hz target", note: "Never leaves the robot. Limited by lidar at 4.7 turns/s where depth cannot see."}
-  - {name: Following loop, path: "camera > person finder > tracker > motion control", rate: "15/s target", note: "Wi-Fi adds 9 ms typical, 26 ms worst (round trip, idle link)."}
+  - {name: Safety loop, path: "hub > obstacle map > safety gate > motors", rate: "40 Hz measured", note: "Never leaves the robot. Limited by lidar at 4.7-7.1 turns/s where depth cannot see. A separate watchdog stops the wheels within 0.25 s if it hangs."}
+  - {name: Following loop, path: "camera > person finder > tracker > motion control", rate: "15/s measured", note: "Driven for real at up to 0.3 m/s. Picture to target back on the robot: about 60-90 ms, now and then 300-600 ms over Wi-Fi"}
   - {name: Identity loop, path: "tracker > Qwen > tracker", rate: "about 3 people/s measured", note: "Only settles doubt. Following never waits for it."}

@@ -32,7 +32,7 @@ def sdk_available():
 
 
 class OrbbecCamera(object):
-    def __init__(self, width=640, height=480, fps=30, with_depth=True, debug=False):
+    def __init__(self, width=640, height=480, fps=30, with_depth=True, debug=False, decode=True):
         if SDK_DIR not in sys.path:
             sys.path.insert(0, SDK_DIR)
         import pyorbbecsdk as ob
@@ -40,13 +40,15 @@ class OrbbecCamera(object):
         self.size = (width, height, fps)
         self.with_depth = with_depth
         self.debug = debug
+        self.decode = decode            # False: get_frame() hands out the camera's own JPEG, for sending on
         self.lock = threading.Lock()
         self.cond = threading.Condition(self.lock)
         self._color = None
         self._depth = None
-        self._depth_t = 0.0
+        self._depth_t = self._color_t = 0.0
         self._seq = 0
         self._taken = 0
+        self.damaged, self.sizes = 0, (0, 0)     # cut-off pictures skipped; bytes of the last such one, of a good one
         self._run = False
         self._thread = None
         self.pipeline = None
@@ -121,7 +123,13 @@ class OrbbecCamera(object):
             color = depth = None
             c = frames.get_color_frame()
             if c is not None:
-                color = cv.imdecode(np.frombuffer(c.get_data(), dtype=np.uint8), cv.IMREAD_COLOR)
+                jpeg = np.frombuffer(c.get_data(), dtype=np.uint8)
+                raw = jpeg.tobytes()
+                if whole(raw):
+                    color = cv.imdecode(jpeg, cv.IMREAD_COLOR) if self.decode else raw
+                    self.sizes = self.sizes[0], len(raw)
+                else:
+                    self.damaged, self.sizes = self.damaged + 1, (len(raw.rstrip(b"\0")), self.sizes[1])
             if self.with_depth:
                 d = frames.get_depth_frame()
                 if d is not None:
@@ -135,8 +143,9 @@ class OrbbecCamera(object):
                 if depth is not None:
                     self._depth, self._depth_t = depth, time.time()
                 if color is not None:
-                    self._color = color
-                    self._seq += 1
+                    self._color, self._color_t = color, time.time()
+                if color is not None or (c is not None and not self.decode):
+                    self._seq += 1          # a skipped picture still wakes hub.py: its depth is good
                     self.cond.notify_all()
 
     # ---- Rosmaster_Camera-compatible interface ----
@@ -144,7 +153,7 @@ class OrbbecCamera(object):
         return self._run
 
     def get_frame(self, timeout=0.6):
-        """Wait for the next NEW colour frame. Returns (ok, bgr image)."""
+        """Wait for the next NEW colour frame. Returns (ok, bgr image), or (ok, JPEG bytes) with decode=False."""
         with self.cond:
             if self._seq == self._taken:
                 self.cond.wait(timeout)
@@ -165,6 +174,11 @@ class OrbbecCamera(object):
             if self._depth is None or time.time() - self._depth_t > max_age:
                 return None
             return self._depth
+
+
+def whole(jpeg):
+    """Did the whole picture arrive? A cut-off JPEG has no end marker and shows as grey from there down."""
+    return jpeg[:2] == b"\xff\xd8" and jpeg.rstrip(b"\0")[-2:] == b"\xff\xd9"
 
 
 def depth_ahead(depth, band=(0.30, 0.68), lane=(0.35, 0.65)):

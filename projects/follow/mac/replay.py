@@ -53,7 +53,7 @@ class Recording(object):
             print("Warning: not sure which way the lidar points (%d degrees: %.0f%% against %.0f%%)" % (self.front, 100 * agree, 100 * rival))
         rows = json.load(open(path + "/motion.json"))["rows"] if os.path.exists(path + "/motion.json") else []
         self.yaw_t = np.array([r[0] for r in rows] or [0.0])
-        gz = np.array([r[3] for r in rows] or [0.0])
+        gz = np.array([-r[3] for r in rows] or [0.0])          # the gyro counts right turns as positive; we count left
         self.yaw = np.concatenate([[0], np.cumsum(gz[1:] * np.diff(self.yaw_t))]) if len(rows) > 1 else np.zeros(1)
 
     def jpeg(self, n, colour=False):

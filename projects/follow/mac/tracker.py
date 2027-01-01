@@ -26,6 +26,12 @@ COAST_S = 0.7               # keep the last position this long after losing sigh
 FORGET_S = 1.5              # drop a track unseen for this long
 BRIDGE_S = 1.5              # the lidar may carry a track this long without the person finder
 CLEAR = 0.5                 # two people are told apart by movement if swapping them fits this much worse
+# The target leaves the picture just as someone else appears close by, and their track passes to the
+# wrong person. Any of these gives it away: a gap (s), a jump sideways or in distance (m), or looking
+# very unlike all of the last half second, unless they are in exactly the same place: two people
+# can't be. Looking like that half second again, twice within a second, clears them: in rec-130221
+# the same person was within 0.40 of it in 83% of pictures, the other person in 1%.
+HANDOVER, SAME_LOOK = (0.25, 0.12, 0.25, 0.55), 0.40
 HIDING_S = 0.5              # someone who vanished behind another counts as "still there" this long
 SURE, MAYBE = 2.0, 0.5      # belief needed to be treated as the target / worth turning towards
 LOOKS_MAX = 14              # remembered looks per person and kind (legs / body)
@@ -160,6 +166,8 @@ class Track(object):
         self.mixed = {}                 # ids of those they may have been swapped with, and
         self.leaned = 0.0               # the highest belief among them and this one at that moment
         self.how = "seen"
+        self.recent = []                # the last half second of looks, while it is known who this is
+        self.before = None              # (when, belief, recent, good matches) while a hand-over is suspected
         self.past = Looks()             # their looks since they could last have been mixed up with anyone
         self.take(t, det)
 
@@ -213,6 +221,12 @@ class Tracker(object):
             (self.target if k is best else self.others).learn_from(k.past)
         self.holder = best.id
         return True
+
+    @property
+    def knows_others(self):
+        """False after choosing someone who was alone in view: until somebody else has been seen
+        too, nobody can be recognised again, because a stranger looks as similar as the target."""
+        return any(self.others.seen.values())
 
     # ---- one camera frame ----
     def update(self, t, people, depth=None, scan=None, yaw=0.0):
@@ -272,11 +286,34 @@ class Tracker(object):
                     if cost[ka, ib] + cost[kb, ia] - cost[ka, ia] - cost[kb, ib] < CLEAR:
                         self._doubt(by_id[ka], by_id[kb])
         for kid, i in used_k.items():
-            by_id[kid].take(t, dets[i])
+            k, d = by_id[kid], dets[i]
+            if k.unbroken and self.knows_others:
+                px, py = k.at(t)
+                side = abs(math.atan2(py, px) - math.atan2(d["y"], d["x"])) * max(0.5, math.hypot(px, py))
+                far = abs(math.hypot(px, py) - math.hypot(d["x"], d["y"])) if d["z"] and k.z else 0.0
+                same_place = d["z"] and k.z and side < 0.05 and far < 0.10 and t - k.seen_t < 0.12
+                if (t - k.seen_t > HANDOVER[0] or side > HANDOVER[1] or far > HANDOVER[2]
+                        or (self._unlike(k.recent, d) > HANDOVER[3] and not same_place)):
+                    k.before = [t, k.belief, k.recent, 0]
+                    k.unbroken, k.recent, k.vlm_n, k.past = False, [], 0, Looks()
+                    k.belief = clamp(k.belief, -1.5, 1.5)           # below SURE: turn towards them, don't drive
+            if k.before:
+                k.before[3] += self._unlike(k.before[2], d) < SAME_LOOK
+                if k.before[3] >= 2 and not k.mixed:
+                    k.belief, k.recent, k.unbroken, k.before = k.before[1], k.before[2], True, None
+                elif t - k.before[0] > 1.0 or k.mixed or k.unbroken:
+                    k.before = None
+            k.take(t, d)
+            if k.unbroken:
+                k.recent = k.recent[-7:] + [d["print"]]
         for i, d in enumerate(dets):
             if i not in used_d:
                 self.tracks.append(Track(self.next_id, t, d))
                 self.next_id += 1
+
+    @staticmethod
+    def _unlike(looks, det):
+        return min(float(np.linalg.norm(p - det["print"])) for p in looks) if looks else 0.0
 
     def _bridge(self, t, scan, yaw):
         """Carry tracks the person finder missed with leg-sized things from the lidar."""
@@ -338,6 +375,13 @@ class Tracker(object):
                     self.events.append((t, "track %d no longer looks like the target" % k.id))
                 else:
                     k.belief += 0.1 * (math.copysign(3.0, k.belief) - k.belief)
+        # Whoever turns up beside the target, and never got close enough to be mixed up, is someone else.
+        held = next((k for k in self.tracks if k.id == self.holder and k.unbroken and k.belief >= SURE
+                     and k.seen_t == t and not k.touching), None)
+        for k in self.tracks:
+            if (held and k is not held and k.seen_t == t and k.hits >= NEW_AFTER and not k.unbroken and not k.mixed
+                    and not k.touching and overlap(k.box, held.box) < 0.1):
+                k.belief, k.unbroken = -3.0, True
         # People in doubt who are in view together are compared with each other: "which of
         # these is more like the target" is right far more often than judging one alone.
         doubt = [k for k in self.tracks if k.seen_t == t and not k.touching and not k.unbroken and k.hits >= NEW_AFTER]

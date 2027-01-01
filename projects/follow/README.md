@@ -7,7 +7,8 @@ bump into anything. There are two generations:
    on its web page and press GO.
 2. **v0** ([design](architecture/architecture.svg)) adds the Mac: you say "follow the
    person in ...", the Mac finds and tracks them, the robot keeps itself safe. So
-   far the tracker exists and works on recordings; nothing of it drives the robot.
+   far it follows slow movement and loses people who walk at a normal pace
+   (`tools/pi.sh follow`).
 
 ## Run it
 
@@ -30,9 +31,15 @@ Replay a recording through the v0 tracker, and score it:
 | Path | What |
 |---|---|
 | `robot/follow_bot.py` | Vision, control loop and web page of the follow bot |
+| `robot/safety.py`, `obstacles.py`, `hub.py` | v0: the only program that drives, what it steers clear of, and the camera feed |
+| `robot/link.py`, `mac/live.py` | v0: the live link, and the page where you watch and say who to follow (`tools/pi.sh live`) |
+| `robot/follow.py` | v0: how to move: face them, keep the distance, look for them (`tools/pi.sh follow`) |
+| `tools/follow_check.py`, `follow_sim.py` | v0: GO and Stop on the robot with the wheels locked, following in simulated rooms |
+| `tools/play_robot.py` | v0: plays a recording through the live link, to try `mac/live.py` without the robot |
 | `robot/lidar.py`, `orbbec_camera.py`, `detector.py` | Lidar, colour + depth camera, optional YOLO person finder |
 | `mac/people_finder.*`, `vlm.py` | Finding people (Apple Vision), telling them apart (Qwen) |
 | `mac/tracker.py` | Holding on to one person among several |
+| `tools/safety_faults.py`, `safety_drive.py`, `safety_sim.py` | v0: break the safety program on purpose, first real drive, simulated rooms |
 | `mac/lidar_align.py` | Which way the lidar points, compared with the depth camera |
 | `mac/replay.py`, `evaluate.py` | Trying the tracker on recordings |
 | `tools/record.py`, `lidar_calibrate.py`, `stop_test.py` | Run on the robot through `pi.sh`: record, calibrate, measure stopping distance |

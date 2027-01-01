@@ -58,6 +58,96 @@ How it behaves:
 - The lidar guard can miss someone stepping quickly into the robot's path: a full lidar
   view takes 0.2 s, and it doesn't use the depth camera.
 
+## v0 so far
+
+Step 1 of 3, safety on the robot, is built and passed its first real drive (2026-12-31): told to
+drive at a wall at 0.3 m/s, it stopped by itself 0.41 m away, measured from the lidar.
+That drive also showed that the gyro counts right turns as positive (fixed in `safety.py` and
+`mac/replay.py`), and that the robot drifts about 7 degrees to the right over 2.4 m.
+
+- `robot/obstacles.py`: the obstacle map and the speed limits. `robot/safety.py`: the only
+  program that drives, plus a watchdog process. `robot/hub.py`: camera depth to obstacles.
+- Checks: `tools/pi.sh safety-check` (15 faults on stand-in motors), `safety-look` (real
+  sensors, no driving), `safety-drive` (drives at a wall), and `tools/safety_sim.py` on the Mac.
+- Simulated, 80 rooms it wasn't tuned on, 990 m of reckless driving: 2 bumps into things
+  standing still, both low toys at 0.25 m/s or less (old guard: 195). 12 with people walking,
+  mostly striding in from the side.
+- Known gaps: low things (under about 12 cm) beside or behind it, no detection of stairs
+  going down, and the robot's outline (30 x 28 cm) is an estimate to be measured.
+- Depth camera, worked out from recordings: 10 cm high, tilted up 5.7 degrees, 3 cm ahead of the
+  lidar. The wooden floor gives no depth reading at all.
+
+Step 2 of 3, the live link, is built and ran on the robot with the wheels locked (2026-12-31).
+Nobody was in view then, so live tracking has only been tried on `rec-130221`, played through
+the real link with `tools/play_robot.py`.
+
+- `tools/pi.sh live ["who"]`, then http://127.0.0.1:6530. `robot/link.py` is the robot's end,
+  `mac/live.py` the Mac's. Pictures travel inside SSH; neither end is open to the Wi-Fi.
+- 15-16 sets a second at 0.9 MB/s. Picture taken to target known on the robot: typically 60-90 ms,
+  with spikes of 300-600 ms. Sending the camera's own JPEGs (83 kB) took about 85 ms, so they are
+  re-packed at quality 65 (31 kB); that costs the person finder no more than quality 80 does.
+- The spikes may come from the Pi's Wi-Fi power saving, which is on. Not tried without it.
+- The target is kept in room coordinates from the moment the picture was taken: at 1 rad/s and
+  0.15 s of delay that removes 8 degrees of error. Older than 0.8 s counts as no target.
+- Load on the Pi: about half of one core out of four. The safety program kept its 40 a second.
+- Choosing by words: on its own the wrong person can score up to 1.0 (mean of 3 looks) and the
+  right one is often lower, so below that the page asks you to click. Tuned on this one recording.
+- Someone chosen while alone in view can't be told from a stranger after being lost (similarity
+  about 0.6 for both), so they are chosen again by the same strict rule, or by a click.
+- Played through the link: right person followed in 49-60% (pink) and 69-82% (blue) of the pictures
+  where they were in view, never the wrong one. In between it waits, or asks.
+
+Step 3 of 3, following, drove for real for the first time on 2026-12-31, at up to 0.3 m/s. It followed
+slow movement well and lost the person as soon as they walked at a normal pace. They once passed about 0.2-0.5 m from it; whether anything touched is not recorded.
+
+- **The loss while driving:** they walked from 2.3 to 3.3 m away in 3 s, and detection stopped with them
+  7 degrees off the middle, so they had not left the picture. Why is not known: no pictures were kept.
+  Now the pictures around every loss (2 s before to 3 s after) go to `pi_reports/lost/`, newest 30.
+- **Changed after it, not driven for real yet:** it matches their walking speed (up to the top speed),
+  drives to where it last saw them for up to 4 s, then turns the way they were walking. If something
+  blocks the turn it looks the other way round. Starts at 0.5 m/s, was 0.3; the most is 0.7.
+- A normal walk is 1.1-1.4 m/s, so it still falls behind and has to catch up when they stop.
+- **The simulation does not show this loss:** walking off at 1.1-1.4 m/s it keeps them in view 96-99% of
+  the time even with the old code (`follow_sim.py 60 0.7 1.2 walk plain`). Don't trust it on this.
+- **Wi-Fi** stalled for about 4 s during the search, with over 1 s of delay.
+
+- `tools/pi.sh follow ["who"]`: the same page as `live`, and GO makes the robot move. `robot/follow.py`
+  turns the target into a wish, 30 times a second; `safety.py` still decides. Starts at 0.5 m/s, 1.2 m.
+- It drives when sure who it is, and only turns when unsure. Lost: see above.
+- GO goes off when: Stop, space or Escape is pressed, the page is hidden or closed, somebody else is
+  chosen, or the robot or Mac goes quiet for 2.5 s. It never comes back on by itself. Targets older
+  than 0.8 s already make it stand still.
+- `tools/pi.sh follow-check` (wheels locked, invented target): Stop reached the robot and showed in 0.3 s.
+- Simulated (`tools/follow_sim.py`, 100 rooms, 0.3 m/s): one person in view 81% of the time, back 1.2 s
+  after a loss (median); touches only low toys, at 0.25 m/s or less.
+- **Hand-overs:** with two people the track could pass silently from the target to the other person when
+  the camera turns: 8% of the time in simulation. `HANDOVER` in `mac/tracker.py` brings that to about
+  1%; in `rec-130221` still 0, with 72% right (was 75%). The simulated people are as alike as the
+  two in that recording; people dressed alike will be harder.
+- "whoever", "anyone", "the first person" follow whoever is nearest. Someone alone, back within 3 s with
+  nobody else ever seen, is taken to be the same person.
+- **Wi-Fi:** the robot is on 2.4 GHz with power saving on, and at times drops to 5 pictures a second,
+  0.3-0.6 s late. That is why targets up to 0.8 s old are used; in simulation it then still follows.
+
+Second real drive, 2026-12-31 evening (4 losses saved, 3 of them while following):
+
+- **The finder misses legs close up.** In all 3 the person was 0.7-1.3 m away, only legs in view, mostly
+  blurred, and plainly in the picture while the finder saw nobody.
+- **The robot hardly turned.** Told 0.6-1.2 rad/s (34-69 deg/s) it turned about 3-10 deg/s; the pictures
+  agree with the gyro. In the first drive the same 0.6 rad/s gave 30 deg/s. Driving straight worked. Cause
+  not known yet: check the wheels one by one. Battery 11.2 V, Pi not short of power.
+- **Grey, cut-off pictures on the page:** the page's own fault, not the camera's (0 of 601 cut off at the
+  camera). Pictures were separated by `--f`, and those 3 bytes turn up inside a picture about once every
+  20 s: the browser cut it there and the video stopped for good. Now a long marker (`MARK` in
+  `mac/live.py`). The tracker was never affected. `orbbec_camera.py` also skips damaged pictures now.
+- **After a loss it rarely recovered:** of 288 s, 41 s holding the person, 172 s searching, 47 s waiting for
+  a click. All losses while following were at 0.7-1.3 m; further away it held on for 20 s.
+
+Next, in this order:
+1. Check the wheels one by one: turning is too weak.
+2. Hold on to legs by position and movement (lidar, depth) when the finder sees nobody.
+3. When someone crosses close by: turn towards them while backing away or sidestepping.
+
 ## Hardware findings
 
 - **Lidar:** RPLIDAR A1, 115200 baud. It needs its own USB cable to the Pi; the

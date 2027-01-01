@@ -54,10 +54,11 @@ def parse_samples(buf):
 
 
 class Lidar(object):
-    def __init__(self, port="/dev/rplidar", baud=115200, front_deg=0.0, flip=False):
+    def __init__(self, port="/dev/rplidar", baud=115200, front_deg=0.0, flip=False, clock=time.time):
         self.port, self.baud = port, baud
         self.front_deg = front_deg
         self.flip = flip                # True if the lidar is mounted upside down
+        self.clock = clock              # safety.py uses time.monotonic, which never jumps when the date is corrected
         self.lock = threading.Lock()
         self.dist = [0.0] * 360         # metres per whole LIDAR degree, 0 = nothing seen
         self.stamp = [0.0] * 360
@@ -104,7 +105,7 @@ class Lidar(object):
                 samples, buf = parse_samples(buf)
                 if not samples:
                     continue
-                now = time.time()
+                now = self.clock()
                 with self.lock:
                     for angle, dist, quality, new_rot in samples:
                         if new_rot:
@@ -122,11 +123,11 @@ class Lidar(object):
     # ---- queries ----
     def alive(self):
         with self.lock:
-            return self._run and time.time() - max(self.stamp) < MAX_AGE
+            return self._run and self.clock() - max(self.stamp) < MAX_AGE
 
     def points(self):
         """Fresh readings as (x, y) metres in the robot frame: x ahead, y left."""
-        now = time.time()
+        now = self.clock()
         pts = []
         with self.lock:
             for k in range(360):
@@ -155,7 +156,7 @@ class Lidar(object):
 
     def raw(self):
         """Snapshot of fresh readings by LIDAR degree (for calibration)."""
-        now = time.time()
+        now = self.clock()
         with self.lock:
             return {k: self.dist[k] for k in range(360)
                     if self.dist[k] >= MIN_RANGE and now - self.stamp[k] <= MAX_AGE}
