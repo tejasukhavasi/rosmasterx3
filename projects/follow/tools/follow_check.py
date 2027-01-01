@@ -31,7 +31,7 @@ class Mac(object):
                 out = [{"got": h["seq"]}]
                 if self.talk:
                     self.answered = h["t"]
-                    out += [{"target": {"t": h["t"], "state": q["state"], "bearing": q["bearing"], "dist": q["dist"]}},
+                    out += [{"target": {"t": h["t"], "state": q["state"], "bearing": q["bearing"], "dist": q["dist"], "alone": q.get("alone", False)}},
                             {"drive": {"go": q["go"], "keep": q["keep"], "top": q["top"]}}]
                 self.send(out)
         except (OSError, struct.error, ValueError):
@@ -102,6 +102,13 @@ check("too close: backs away", m, lambda x, z, h: -0.13 < x < 0)
 m.say.update(state="check", bearing=-0.5, dist=2.2)
 check("not sure it's them: turns only", m, lambda x, z, h: x == 0 and z < -0.3)
 m.say.update(state="search", bearing=-1.5, dist=None)
+m.say.update(state="follow", bearing=-0.6, dist=0.7)
+check("walks past, someone else about: ordinary turn", m, lambda x, z, h: x < -0.1 and -1.25 < z < -0.5)
+m.say.update(alone=True)
+check("walks past close by: turns after them, backs away", m, lambda x, z, h: x < -0.1 and z < -1.2)
+m.say.update(state="follow", bearing=0.0, dist=1.0)     # nearer than the follow distance: nowhere to drive to
+time.sleep(0.5)
+m.say.update(state="search", bearing=-1.2, dist=None)
 check("lost to the right: turns right, doesn't drive", m, lambda x, z, h: x == 0 and z < -0.3, 0.5, 0.2)
 check("can't turn that way (wheels locked): tries left", m, lambda x, z, h: x == 0 and z > 0.3, 1.2, 0.2)
 m.say.update(state="follow", bearing=0.0, dist=2.2, top=9, keep=-5)

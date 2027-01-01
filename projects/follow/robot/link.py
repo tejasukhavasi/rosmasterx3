@@ -173,7 +173,7 @@ class Target(object):
         if self.said and t < self.said["t"]:
             return
         x, y, a = self.pose_at(t)
-        self.said = {"t": t, "state": state}
+        self.said = {"t": t, "state": state, "alone": msg.get("alone") is True}
         self.a = None if bearing is None else a + bearing
         self.x = self.y = None
         if bearing is not None and dist is not None:
@@ -197,7 +197,8 @@ class Target(object):
         if self.said is None or now - self.said["t"] > self.STALE_S or not self.poses:
             return None
         _, x, y, a = self.poses[-1]
-        out = {"state": self.said["state"], "bearing": None, "dist": None, "age": now - self.said["t"], "away": 0.0, "spot": None}
+        out = {"state": self.said["state"], "bearing": None, "dist": None, "age": now - self.said["t"], "away": 0.0, "spot": None,
+               "alone": self.said["alone"]}
         if self.spot:
             dx, dy = self.spot[1] - x, self.spot[2] - y
             walking = math.hypot(self.vx, self.vy) > 0.25

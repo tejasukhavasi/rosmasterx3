@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Runs ON THE MAC. Lets the real tracker, motion control and safety code follow a simulated person.
 
-    .venv/bin/python projects/follow/tools/follow_sim.py [rooms=24] [top=0.3] [keep=1.2] [slow] [walk] [plain]
+    .venv/bin/python projects/follow/tools/follow_sim.py [rooms=24] [top=0.3] [keep=1.2] [slow] [walk] [cross] [toddler] [plain]
 
 The person walks about a 6 x 6 m room with chair legs and toys, stopping now and then; in every
 second room somebody else walks about too. The robot sees what the real one would: people only
 within 56 degrees and not behind each other, boxes that miss 1 time in 8, pictures that reach the
 control 0.1-0.6 s late ("slow": 6 a second, 0.3-0.6 s late, as measured on bad Wi-Fi), a lidar at 7 turns a second. Real code: mac/tracker.py, robot/link.py
 (Target), follow.py, obstacles.py. "walk": in a 9 m room the person walks off at a normal pace
-(1.1-1.4 m/s), turns a corner, stops, and does it again. "plain": without matching their speed or
+(1.1-1.4 m/s), turns a corner, stops, and does it again. "cross": every few
+seconds the person walks past close in front of the robot. "toddler": the target is 85 cm
+tall, keeps changing its mind, sits down suddenly and walks straight at the robot. "plain": without matching their speed or
 going to where they were last seen. Simulated: Vision's boxes and looks, and Qwen (right 85% of the time).
 """
 import math
@@ -30,11 +32,11 @@ TILT = math.radians(5.7)
 wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
 
 
-def person_box(dx, dy, h=1.7):
+def person_box(dx, dy, h=1.7, wide=0.42):
     """Box in the picture of a person at (dx, dy) from the camera, or None."""
     if dx < 0.35:
         return None
-    u, w = 320 - 600 * dy / dx, 600 * 0.42 / dx
+    u, w = 320 - 600 * dy / dx, 600 * wide / dx
     top = 240 - 600 * math.tan(min(1.4, math.atan2(h - 0.1, dx) - TILT))
     low = 240 + 600 * math.tan(math.atan2(0.1, dx) + TILT)
     b = (max(0, u - w / 2), max(0, top), min(640, u + w / 2), min(480, low))
@@ -42,7 +44,7 @@ def person_box(dx, dy, h=1.7):
 
 
 def room(job):
-    seed, top, keep, slow, walk, plain = job
+    seed, top, keep, slow, walk, cross, plain, small = job
     ROOM = 9.0 if walk else 6.0
     rng = np.random.default_rng(1000 + seed)
     n_leg, n_low, n_man = 6, 4, 2 if seed % 2 else 1
@@ -58,7 +60,7 @@ def room(job):
         T[men[1], :2] = 3.6, 4.1
     look = [v / np.linalg.norm(v) for v in rng.normal(size=(n_man, 64))]
     view = rng.normal(size=64); view /= np.linalg.norm(view)
-    legs_ = 0
+    legs_, mind = 0, 4.0
     goals, wait_t = [None] * n_man, [4.0] * n_man
     M = O.ObstacleMap(); G = O.Gate(M); F = Follower(); tgt = Target(); tr = Tracker(0)
     F.hear({"go": False, "keep": keep, "top": top}, 0.0)
@@ -79,14 +81,30 @@ def room(job):
                     h = math.atan2(T[i, 1] - y, T[i, 0] - x) + (rng.uniform(-0.4, 0.4) if legs_ else rng.choice([-1.4, 1.4]))
                     far = rng.uniform(3, 5) if legs_ else 2.0
                     goals[j] = np.clip(T[i, :2] + far * np.array([math.cos(h), math.sin(h)]), 0.7, ROOM - 0.7), rng.uniform(1.1, 1.4)
+                if cross and j == 0:                     # past the robot, 0.85 m in front, and on to its other side
+                    legs_ = 1 - legs_
+                    if legs_:
+                        side_ = 1.0 if -math.sin(a) * (T[i, 0] - x) + math.cos(a) * (T[i, 1] - y) >= 0 else -1.0
+                    fx, fy = (0.85, 0.0) if legs_ else (0.1, -1.8 * side_)
+                    goals[j] = (np.clip(np.array([x + math.cos(a) * fx - math.sin(a) * fy, y + math.sin(a) * fx + math.cos(a) * fy]),
+                                        0.4, ROOM - 0.4), rng.uniform(0.9, 1.4))
+            if small and j == 0 and t > mind:
+                mind = t + 0.4 + rng.exponential(1.5); what = rng.random()
+                T[i, 2], T[i, 4:] = 0.09, 0
+                if what < 0.3:                           # sits down, or just stops
+                    goals[j], wait_t[j] = None, 1e9
+                    T[i, 2] = 0.16 if what < 0.15 else 0.09
+                else:
+                    to = (x, y) if what < 0.6 else rng.uniform(0.6, ROOM - 0.6, 2)
+                    goals[j] = np.array(to, float), rng.uniform(0.3, 1.1)
             if goals[j] is not None:
                 (gx, gy), s = goals[j]
                 h = math.atan2(gy - T[i, 1], gx - T[i, 0]); rx, ry = x - T[i, 0], y - T[i, 1]
-                if math.hypot(rx, ry) < 0.75 and abs(wrap(math.atan2(ry, rx) - h)) < 1.2:
+                if not (small and j == 0) and math.hypot(rx, ry) < 0.75 and abs(wrap(math.atan2(ry, rx) - h)) < 1.2:
                     h = math.atan2(ry, rx) + (1.6 if wrap(h - math.atan2(ry, rx)) >= 0 else -1.6)
                 T[i, 4:] = s * math.cos(h), s * math.sin(h)
                 if math.hypot(gx - T[i, 0], gy - T[i, 1]) < 0.15:
-                    goals[j], wait_t[j] = None, t + (0 if walk and legs_ and j == 0 else 8 if walk else rng.uniform(0.5, 5))
+                    goals[j], wait_t[j] = None, t + (0 if (walk or cross) and legs_ and j == 0 else 8 if walk else rng.uniform(0.5, 5))
                     T[i, 4:] = 0
             T[i, :2] = np.clip(T[i, :2] + T[i, 4:] * DT, 0.3, ROOM - 0.3)
         queue.append((0, 0)); wish_v, wish_w = queue.pop(0)
@@ -138,7 +156,7 @@ def room(job):
         if n % (7 if slow else 3) == 0:                  # a picture for the Mac
             found, depth = [], np.zeros((480, 640), np.uint16)
             for j in sorted(range(n_man), key=lambda j: -cx[men[j]]):
-                i = men[j]; bx = person_box(cx[i], cy[i])
+                i = men[j]; bx = person_box(cx[i], cy[i], *((0.55 if T[i, 2] > 0.12 else 0.85, 0.28) if small and j == 0 else ()))
                 if bx is None:
                     continue
                 X1, Y1, X2, Y2 = [int(q) for q in bx]
@@ -168,7 +186,7 @@ def room(job):
                     good = (q_.ref == 0) == (rng.random() < 0.85)
                     qwen = (t + 0.3, q_.id, (1.2 if good else -1.2) + rng.normal(0, 0.4))
             who = out["track"].ref if out["track"] else None
-            mail.append((max(t + took, mail[-1][0] if mail else 0), {"t": t, "state": out["state"], "bearing": out["bearing"], "dist": out["dist"]}))
+            mail.append((max(t + took, mail[-1][0] if mail else 0), {"t": t, "state": out["state"], "bearing": out["bearing"], "dist": out["dist"], "alone": tr.alone(t)}))
             if tr.chosen:
                 true_b = abs(math.atan2(cy[men[0]], cx[men[0]]))
                 n_all += 1; inview += true_b < 0.45
@@ -202,9 +220,10 @@ def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 24
     top = float(sys.argv[2]) if len(sys.argv) > 2 else 0.3
     keep = float(sys.argv[3]) if len(sys.argv) > 3 else 1.2
-    slow, walk, plain = [k in sys.argv for k in ("slow", "walk", "plain")]
+    slow, walk, cross, plain = [k in sys.argv for k in ("slow", "walk", "cross", "plain")]
+    small = "toddler" in sys.argv
     with mp.Pool(4) as pool:
-        out = pool.map(room, [(s, top, keep, slow, walk, plain) for s in range(n)], chunksize=1)
+        out = pool.map(room, [(s, top, keep, slow, walk, cross, plain, small) for s in range(n)], chunksize=1)
     print("%d rooms of %.0f s, up to %.1f m/s, keeping %.1f m" % (n, RUN_S, top, keep))
     for two in (False, True):
         r = [o for o in out if o["two"] == two]

@@ -7,6 +7,7 @@ It only wishes. safety.py decides what is safe and is the only one that drives.
 - Sure who and where: face them, match their walking speed and keep the distance.
 - Not sure who it is: turn, never drive.
 - Just lost: drive to where they were last seen, then turn the way they were walking.
+- They walk past close by: turn after them while backing away, which keeps more in view.
 - Still lost: turn the way they went, then slowly round until everything was seen once, then wait.
   No room on one side: try the other.
 It moves only while the page on the Mac says GO. It stands still when the last target is older than
@@ -20,6 +21,9 @@ BACK = 0.12                 # m/s
 SPEED_UP = 1.0              # m/s gained per second; slowing down is immediate
 TURN, TURN_GAIN, TURN_SLACK = 1.2, 1.8, math.radians(3)
 CHASE_S, THERE = 4.0, 0.7   # go to where they were last seen for this long at most, and stop this far (m) from it
+SWING_NEAR, SWING_SIDE = 1.1, 0.25    # someone nearer (m) and further to the side (rad) than this is walking past:
+SWING_BACK, SWING_S = 0.15, 1.5      # turn after them while backing away (m/s), until this long (s) after losing them
+SWING_TURN, SWING_GAIN = 2.0, 3.0     # rad/s: walking past 0.85 m away at 1.2 m/s is 1.4 rad/s
 CHECK_TURN = 0.6            # rad/s towards someone who may be the target
 SWEEP = 0.6                 # rad/s when looking round: slow enough to recognise someone on the way
 SIDEWAYS = 0.5              # rad; no driving when the target is further to the side than this
@@ -77,6 +81,13 @@ class Follower(object):
     def _wish(self, now, dt, g, heading):
         state, b, d = g["state"], g["bearing"], g["dist"]
         spot = g.get("spot")
+        near = (b, d) if d is not None else (spot["bearing"], spot["dist"]) if spot and spot["age"] < SWING_S else None
+        if state != "check" and near and near[0] is not None and near[1] < min(SWING_NEAR, self.keep) and abs(near[0]) > SWING_SIDE:
+            self.chase, self.lost_t = state == "follow", None
+            self.doing = "turning after them, backing away"
+            if g.get("alone"):
+                return -SWING_BACK, clamp(SWING_GAIN * near[0], -SWING_TURN, SWING_TURN)
+            return -SWING_BACK, clamp(TURN_GAIN * near[0], -TURN, TURN)     # others about: a quick turn mixes people up
         if state == "follow":
             self.chase = True
         elif state == "check" or not spot or spot["age"] > CHASE_S or spot["dist"] < THERE:

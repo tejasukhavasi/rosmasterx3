@@ -148,6 +148,63 @@ Next, in this order:
 2. Hold on to legs by position and movement (lidar, depth) when the finder sees nobody.
 3. When someone crosses close by: turn towards them while backing away or sidestepping.
 
+After that drive, not driven for real yet:
+
+- **Why legs got lost:** close up, the box finder draws a second box around one leg. That became "someone
+  else" and took over. Now a leg-sized box inside a bigger one is dropped (`_legs` in `mac/tracker.py`), and
+  pieces of the person outline count as legs ("part"): they say where someone is, never who.
+  Saved losses replayed, pictures held of those with someone in them: 23 -> 61 of 65, 14 -> 14 of 28
+  (they really went behind a paper bag), 4 -> 22 of 55. Distances there are guessed, no depth was saved.
+  `rec-130221` is unchanged: 72% right, 0 wrong.
+- **The catch:** a whole person cut off by the edge of the picture looks as narrow as a leg. Dropping those let the
+  track pass to someone else (1.6% of the time against 0.3% in 60 simulated rooms with two people). So at the
+  edge it only happens within 0.8 m, with nobody else seen for a minute.
+- **Walking past close by:** nearer than 1.1 m and off to the side, it turns after them while backing away at
+  0.15 m/s. Quick turn (up to 2 rad/s) when nobody else was seen for a minute, else 1.2: quick turns
+  mix people up. Simulated (`cross`), one person: in view 71 -> 80%, back after 0.4 s instead of 0.8 s.
+  Nothing low beside or behind it can be seen, and it needs the weak turning solved first.
+- Mix-ups hang on a few bad rooms: compare at least 60 rooms with two people before believing a change.
+- **Losses now also save depth and lidar**, so they can be replayed properly.
+- **Toddler** (`follow_sim.py 60 0.3 1.2 toddler`: 85 cm, sudden turns and sitting down, walks at the robot):
+  sure of them only 35-47% of the time. Touched them at 0.12 m/s at most at 1.2 m, 0.18 at 0.8 m; they
+  walked into the robot about 5 times a minute. Whether the finder sees a real toddler is not tested.
+- **Wheels-locked test from a counter top** (313 s, three people, mostly upper bodies): sure 76% of the time,
+  searching 13%. Three of the 5 losses were the target leaving the picture; it was sure again 11-21 s later (no pictures show whether rightly). One came right after a click, one when
+  somebody walked in front.
+- **It followed the wrong person for 7.7 s, sure of them.** The target walked out past the left edge, in front of
+  someone standing there. So gradually that the looks of the last half second were already the other person's,
+  and looking like that half second cleared the alarm. Now it remembers for 20 s where others stood
+  (`stood` in `mac/tracker.py`); there only the VLM can clear it. Rebuilt from real pictures: wrong in 3 of 8
+  tries before, 0 of 8 after. `rec-130221` and simulated rooms unchanged. Not tried live yet.
+- Only losses were saved, so that switch left no pictures. Clicking on someone while it follows now saves the
+  15 s before (`pi_reports/lost/*-click`).
+- **Second counter-top test** (516 s): after a click and the person leaving, it was never sure of them again, though
+  the orange box was mostly on the right person. Causes: looks were only compared legs-with-legs or body-with-body,
+  so someone learned close up said nothing about someone further off; a click threw away what was known; and Qwen
+  saw a mix of other people as "person 2".
+- **Recognition rebuilt** (`mac/tracker.py`):
+  - The picture at the moment of choosing is pinned for good, and always one of the two Qwen sees of the target.
+  - A clear likeness to the trusted looks for 8 pictures makes it sure; a fair one is for Qwen to decide. Qwen sees
+    the two other-people pictures most like the person in doubt.
+  - While sure, looks nearer to someone else are held back and Qwen is asked. Before, the track could slide onto
+    somebody and then LEARN them as the target: one simulated room was wrong 37% of the time.
+  - The orange box needs some likeness, so it stays off people who look nothing like the target.
+- Results, before -> after: that person coming back (4 clips of 1231-18*, real pictures, Qwen live) sure 0% -> 56%, never
+  wrong; `rec-130221` 72% -> 79%, never wrong; 140 simulated two-person rooms, wrong 1.0% -> 0.1%, worst room 37% -> 1.7%.
+  The clips were also used for tuning. Live: see the third test.
+- **Third counter-top test** (231 s, three people, wheels locked): sure 78% of the time. Recovered the clicked person
+  after people crossed in front and after they left. **Once green on the wrong person, 2.3 s** (130-132 s): they stood in
+  front of the target, and were only LESS unlike it than the other person in view.
+- Fixed since, not tried live: someone must look like the target in their own right, not just more than the others; Qwen
+  alone decides only above 1.3 (live: right person 1.1 to 2.1, others up to 1.1). Replay of the saved moments: never green
+  on the wrong person. `rec-130221` 87%, 97% facing, 92% legs only, never wrong. 140 rooms: still 0.1% wrong.
+- **Qwen took 1 s a question live**, not 0.3: its comparison pictures changed nearly every time, and new ones have to be
+  read first. Now they change only for a clearly better match (`SWAP`): over half the questions take 0.3 s.
+- The orange box still lands on people standing in front of the target: it would turn towards them, not drive.
+- Crossing with only legs in view swings on a few looks: A from 21 s in `rec-130221` went 24 -> 52 of 56 with this change.
+- **Wi-Fi** lost 10-12% of packets in two of three tests that evening, power saving off. It then stands still or
+  reacts late. `follow-check` fails at random because of it; run on the robot itself it passes.
+
 ## Hardware findings
 
 - **Lidar:** RPLIDAR A1, 115200 baud. It needs its own USB cable to the Pi; the

@@ -40,7 +40,7 @@ class Recording(object):
     def __init__(self, path, grey):
         self.path, self.grey = path, grey
         self.meta = json.load(open(path + "/meta.json"))
-        cache = path + "/people%s.pkl" % ("-grey" if grey else "")
+        cache = path + "/people-parts%s.pkl" % ("-grey" if grey else "")
         if os.path.exists(cache):
             self.people = pickle.load(open(cache, "rb"))
         else:
@@ -147,7 +147,7 @@ def run(rec, chk, who, start=0.0, use_vlm=True, quiet=False, confirm=None):
                 wait = None
             k = tr.question(t) if wait is None else None
             if k:
-                mine, others = tr.target.show(k.legs), tr.others.show(k.legs)
+                mine, others = tr.target.show(k.print, True), tr.others.show(k.print, False)
                 if mine and others:
                     wait = (t + CHECK_S, k.id, chk.compare([cut(r) for r in mine], [cut(r) for r in others], cut(k.ref)))
                 else:

@@ -9,6 +9,7 @@ colours are poor and it often sees nothing but legs, so:
     others" is far more reliable than "looks like the target";
   * looks alone never make someone the target. It takes unbroken movement from the
     moment they were chosen, or image similarity AND the VLM agreeing;
+  * close up, often only the outline of a leg is found ("part"): that says where someone is, never who;
   * when the person finder misses someone, depth and lidar carry them for a while.
 
 Positions are metres on the floor: x ahead of the robot, y to its left, turned by
@@ -32,8 +33,27 @@ CLEAR = 0.5                 # two people are told apart by movement if swapping 
 # can't be. Looking like that half second again, twice within a second, clears them: in rec-130221
 # the same person was within 0.40 of it in 83% of pictures, the other person in 1%.
 HANDOVER, SAME_LOOK = (0.25, 0.12, 0.25, 0.55), 0.40
+LEG_WIDE = 0.25             # m, something narrower than this is one leg
+STRIDE = 0.5                # m, one person's two legs are at most this far apart
+HANDOVER_PART = (0.25, 0.35, 0.45)      # the same for legs, without looks: one leg or the other may be found
+COMPANY_S = 60.0            # someone else seen this lately may still be about
+# Someone walking out past the edge of the picture can slide out in front of another person standing there, so
+# gradually that even the looks of the last half second are already the other person's (seen live 2026-12-31).
+STOOD_S, STOOD = 20.0, 0.4  # someone else last seen this lately, this near (m): only the VLM can clear it
 HIDING_S = 0.5              # someone who vanished behind another counts as "still there" this long
 SURE, MAYBE = 2.0, 0.5      # belief needed to be treated as the target / worth turning towards
+# Nearer than CLOSE to a trusted look, and LEAD nearer than to anyone else known: in two runs with four people
+# (2026-12-31) nobody but the target ever was. CLOSE_N such pictures in a row, half a second, make sure.
+CLOSE, LEAD, CLOSE_N = 0.50, 0.12, 8
+UNLIKE = 0.78               # further off than this is somebody else, unless the VLM says otherwise
+VLM_ALONE = 1.3             # live, the right person scored 1.1 to 2.1, somebody else up to 1.1
+UNCLEAR = 0.68              # up to here it may still be them: then the VLM decides
+# A track can slide from the target onto somebody else without a visible break. So even while sure, every look is held
+# against the pinned ones. Looks nearer to someone else we know are `odd`: not learned yet, and after ODD_N of them the
+# VLM is asked, twice. Only it can put the track in doubt: looks alone did that far too often with real pictures. If it
+# says all is well, the odd looks are learned and the question rests for STRAY_REST pictures.
+STRAY, ODD_N, STRAY_REST = 0.05, 2, 15
+PICTURES_MAX, SWAP = 12, 0.10
 LOOKS_MAX = 14              # remembered looks per person and kind (legs / body)
 VLM_AUDIT_S = 2.0           # recheck the target this often even when all seems well
 
@@ -121,16 +141,47 @@ class Looks(object):
 
     def __init__(self):
         self.seen = {True: [], False: []}
-        self.pictures = {True: [], False: []}       # a few `ref`s of each kind, to show the VLM
+        self.pictures = []                          # (look, ref) of clearly different views, to show the VLM
+        self.trusted = []                           # see pin()
+        self.shown = []                             # see show()
+
+    def pin(self, print_, legs, ref, past):
+        """The person as chosen: kept for good. Everything seen of them without a break up to then is trusted too."""
+        self.trusted = [(print_, legs)] + [(p, k) for k in (True, False) for p in past.seen[k]]
+        self.pinned = len(self.trusted)
+        self.pictures = [(print_, ref)] * (ref is not None) + [q for q in self.pictures if q[1] is not ref]
+
+    def trust(self, print_, legs):
+        """A new look joins the trusted ones only if it is CLOSE to one of them, which no stranger has been."""
+        d = self.off(print_)
+        if d is not None and 0.25 < d < CLOSE:
+            self.trusted.append((print_, legs))
+            if len(self.trusted) > self.pinned + 30:
+                del self.trusted[self.pinned]
+
+    def off(self, print_, legs=None):
+        """How unlike the nearest trusted look (of the same kind of view, if `legs` is given), or None."""
+        near = [float(np.linalg.norm(print_ - p)) for p, k in self.trusted if legs is None or k == legs]
+        return min(near) if near else None
+
+    def nearest_kind(self, print_, legs):
+        return min((float(np.linalg.norm(print_ - p)) for p in self.seen[legs]), default=None)
 
     def add(self, print_, legs, ref=None):
-        s, pics = self.seen[legs], self.pictures[legs]
-        if ref is not None and len(pics) < 2 and (not pics or not s or min(np.linalg.norm(print_ - p) for p in s) > 0.33):
-            pics.append(ref)
+        s = self.seen[legs]
+        if ref is not None and (not self.pictures or min(np.linalg.norm(print_ - p) for p, _ in self.pictures) > 0.33):
+            self.pictures.append((print_, ref))
+            if len(self.pictures) > PICTURES_MAX:
+                del self.pictures[1]                # the first stays: for the target it is the one that was chosen
         if not s or min(np.linalg.norm(print_ - p) for p in s) > 0.33:
             s.append(print_)
             if len(s) > LOOKS_MAX:
                 del s[1]                    # keep the very first look, drop the oldest after it
+
+    def nearest(self, print_):
+        """How unlike the most similar look of either kind, or None."""
+        both = self.seen[True] + self.seen[False]
+        return min(float(np.linalg.norm(print_ - p)) for p in both) if both else None
 
     def distance(self, print_, legs):
         """(how unlike, was the same kind of view available); None if nothing is known."""
@@ -143,11 +194,18 @@ class Looks(object):
         for legs in (True, False):
             for p in other.seen[legs]:
                 self.add(p, legs)
-            self.pictures[legs] = (self.pictures[legs] + other.pictures[legs])[:2]
+        self.pictures = (self.pictures + other.pictures)[:PICTURES_MAX]
 
-    def show(self, legs):
-        """Up to 3 pictures for the VLM, the same kind of view first."""
-        return (self.pictures[legs] + self.pictures[not legs])[:3]
+    def show(self, print_, pinned):
+        """2 pictures for the VLM: the ones most like the person in doubt. For the target (pinned) the first is always the
+        one that was chosen. For the others this brings up whoever could be confused with them."""
+        far = lambda q: float(np.linalg.norm(print_ - q[0]))
+        near = (self.pictures[:pinned] + sorted(self.pictures[pinned:], key=far))[:2]
+        # New pictures make a question take 1 s instead of 0.3, so change them only for a clearly better match.
+        old = self.shown
+        if len(old) != len(near) or pinned and old[0][1] is not near[0][1] or min(map(far, old[pinned:]), default=0) > min(map(far, near[pinned:]), default=0) + SWAP:
+            self.shown = near
+        return [r for _, r in self.shown]
 
 
 class Track(object):
@@ -168,11 +226,15 @@ class Track(object):
         self.how = "seen"
         self.recent = []                # the last half second of looks, while it is known who this is
         self.before = None              # (when, belief, recent, good matches) while a hand-over is suspected
+        self.close_n, self.off = 0, None    # pictures in a row that were CLOSE to the target; how unlike it lately
+        self.odd = []                   # looks not learned yet, see _who
+        self.strays, self.second = 0, None      # looks in a row nearer to somebody else; the VLM's answers since
         self.past = Looks()             # their looks since they could last have been mixed up with anyone
         self.take(t, det)
 
     def take(self, t, det):
         self.box, self.legs, self.print, self.z, self.ref = det["box"], det["legs"], det["print"], det["z"], det["ref"]
+        self.part = det["part"]
         self.move(t, det["x"], det["y"], 0.55 if det["z"] else 0.3)
         self.hits += 1
         self.seen_t, self.how = t, "seen"
@@ -202,6 +264,8 @@ class Tracker(object):
         self.events = []
         self.scenery = Scenery()
         self.most_others = 0            # most people seen at once who are certainly not the target
+        self.stood = {}                 # track id -> (t, x, y): where others, certainly not the target, were last seen
+        self.company_t = -1e9           # when anyone besides the target was last seen
         self.holder = None              # id of the track that currently is the target
 
     # ---- choosing ----
@@ -219,6 +283,8 @@ class Tracker(object):
             k.look = k.vlm = 0.0
             k.past.add(k.print, k.legs, k.ref)
             (self.target if k is best else self.others).learn_from(k.past)
+            k.close_n, k.off, k.strays, k.second = 0, None, 0, None
+        self.target.pin(best.print, best.legs, best.ref, best.past)
         self.holder = best.id
         return True
 
@@ -238,18 +304,58 @@ class Tracker(object):
             if p["outline"] < 0.02 and p["conf"] < 0.62 and z is None:
                 continue                                    # furniture that only looks like legs
             x, y = self._floor(box, z, yaw)
-            dets.append(dict(box=box, z=z, x=x, y=y, print=p["print"], legs=legs_only(box, z), guess=z is None, ref=p.get("ref")))
+            dets.append(dict(box=box, z=z, x=x, y=y, print=p["print"], legs=legs_only(box, z), guess=z is None, ref=p.get("ref"),
+                             part=bool(p.get("part"))))
+        self.tracks = [k for k in self.tracks if t - k.t < FORGET_S]      # after a stall nobody is where they were
+        dets = self._legs(t, dets)
         self._assign(t, dets, yaw)
         self._bridge(t, scan, yaw)
         self.tracks = [k for k in self.tracks if t - k.t < FORGET_S and t - k.seen_t < BRIDGE_S + 0.3 and not (k.hits < NEW_AFTER and t - k.seen_t > 0.3)]
         self._crossings(t)
         if self.chosen:
             self._who(t)
-        else:                                               # watch everyone, so the choice starts with many looks
             for k in self.tracks:
-                if k.seen_t == t and not k.touching:
-                    k.past.add(k.print, k.legs, k.ref)
+                if k.seen_t == t and k.belief <= -SURE and k.unbroken and not k.part and not k.touching and k.z:
+                    self.stood[k.id] = t, k.x, k.y
+            self.stood = {i: q for i, q in self.stood.items() if t - q[0] < STOOD_S}
+            if any(k.seen_t == t and k.id != self.holder and k.hits >= NEW_AFTER and not k.part for k in self.tracks):
+                self.company_t = t
+        for k in self.tracks:                               # watch everyone, so that a choice starts with many looks
+            if k.seen_t == t and not k.touching and not k.part and (k.unbroken or not self.chosen):
+                k.past.add(k.print, k.legs, k.ref)
         return self.report(t, yaw)
+
+    def _legs(self, t, dets):
+        """One person, one detection: drop a box around one leg inside the box around both, and pieces of
+        outline of someone already found, and join two single legs that stand a stride apart."""
+        size = lambda d: (d["box"][2] - d["box"][0]) * (d["box"][3] - d["box"][1])
+        apart = lambda a, b: math.hypot(a["x"] - b["x"], a["y"] - b["y"])
+        twin = lambda d, o: (size(o) > size(d) and overlap(o["box"], d["box"]) > 0.85 and (d["legs"] or d["part"])
+                             and (not o["z"] or not d["z"] or abs(o["z"] - d["z"]) < 0.25))
+        # One leg's width. At the edge of the picture a whole person can look that narrow: then it is
+        # only a leg very close up, with nobody else about.
+        alone = self.alone(t)
+        whole = lambda d: (d["box"][0] > 4 and d["box"][2] < WIDTH_PX - 4) or (alone and (d["z"] or 0.6) < 0.8)
+        leg = lambda d: d["part"] or (d["legs"] and whole(d)
+                                      and (d["box"][2] - d["box"][0]) * (d["z"] or 0.6) / FOCAL_PX < LEG_WIDE)
+        dets = [d for d in dets if not (leg(d) and any(twin(d, o) for o in dets))]
+        out = [d for d in dets if not leg(d)]
+        parts = [d for d in dets if leg(d) and not (d["part"] and any(apart(d, o) < STRIDE for o in out))]
+        people = [k.at(t) for k in self.tracks if k.hits >= NEW_AFTER]
+        joined = []
+        for d in sorted(parts, key=lambda d: d["box"][0]):
+            for o in joined:
+                x, y = (d["x"] + o["x"]) / 2.0, (d["y"] + o["y"]) / 2.0
+                if apart(d, o) < STRIDE and sum(math.hypot(x - p[0], y - p[1]) < 0.6 for p in people) < 2:
+                    a, b = o["box"], d["box"]
+                    if (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]):
+                        o["print"] = d["print"]
+                    o.update(part=True, box=[min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])], x=x, y=y,
+                             z=min(o["z"], d["z"]) if o["z"] and d["z"] else o["z"] or d["z"])
+                    break
+            else:
+                joined.append(d)
+        return out + joined
 
     @staticmethod
     def _floor(box, z, yaw):
@@ -270,7 +376,7 @@ class Tracker(object):
                 gap = math.hypot(da, dr * (0.25 if d["guess"] else 0.7))
                 if gap > reach:
                     continue
-                unlike = float(np.linalg.norm(k.print - d["print"]))
+                unlike = 0.5 if d["part"] or k.part else float(np.linalg.norm(k.print - d["print"]))
                 pairs.append((gap / reach + 0.6 * unlike - 0.5 * overlap(k.box, d["box"]), k.id, i))
         pairs.sort()
         used_k, used_d, by_id = {}, set(), {k.id: k for k in self.tracks}
@@ -292,22 +398,27 @@ class Tracker(object):
                 side = abs(math.atan2(py, px) - math.atan2(d["y"], d["x"])) * max(0.5, math.hypot(px, py))
                 far = abs(math.hypot(px, py) - math.hypot(d["x"], d["y"])) if d["z"] and k.z else 0.0
                 same_place = d["z"] and k.z and side < 0.05 and far < 0.10 and t - k.seen_t < 0.12
-                if (t - k.seen_t > HANDOVER[0] or side > HANDOVER[1] or far > HANDOVER[2]
-                        or (self._unlike(k.recent, d) > HANDOVER[3] and not same_place)):
+                legs = d["part"] or k.part
+                theirs = any(i != k.id and math.hypot(q[1] - d["x"], q[2] - d["y"]) < STOOD for i, q in self.stood.items())
+                gap, aside, off = HANDOVER_PART if legs and not theirs else HANDOVER[:3]
+                if (t - k.seen_t > gap or side > aside or far > off
+                        or (not legs and self._unlike(k.recent, d) > HANDOVER[3] and not same_place)):
                     k.before = [t, k.belief, k.recent, 0]
-                    k.unbroken, k.recent, k.vlm_n, k.past = False, [], 0, Looks()
+                    k.unbroken, k.recent, k.vlm_n, k.past, k.odd = False, [], 0, Looks(), []
                     k.belief = clamp(k.belief, -1.5, 1.5)           # below SURE: turn towards them, don't drive
-            if k.before:
+            if k.before and not d["part"]:
+                if any(i != k.id and math.hypot(q[1] - d["x"], q[2] - d["y"]) < STOOD for i, q in self.stood.items()):
+                    k.before[3] = -99                       # somebody else stood just there
                 k.before[3] += self._unlike(k.before[2], d) < SAME_LOOK
                 if k.before[3] >= 2 and not k.mixed:
                     k.belief, k.recent, k.unbroken, k.before = k.before[1], k.before[2], True, None
                 elif t - k.before[0] > 1.0 or k.mixed or k.unbroken:
                     k.before = None
             k.take(t, d)
-            if k.unbroken:
+            if k.unbroken and not d["part"]:
                 k.recent = k.recent[-7:] + [d["print"]]
         for i, d in enumerate(dets):
-            if i not in used_d:
+            if i not in used_d and not (d["part"] and any(math.hypot(d["x"] - k.x, d["y"] - k.y) < 0.7 for k in self.tracks)):
                 self.tracks.append(Track(self.next_id, t, d))
                 self.next_id += 1
 
@@ -364,13 +475,38 @@ class Tracker(object):
         for k in self.tracks:
             if k.seen_t != t or k.touching:
                 continue
+            if k.part:                                      # a leg says where, not who
+                if k.unbroken:
+                    k.belief += 0.1 * (math.copysign(3.0, k.belief) - k.belief)
+                continue
             a, b = self.target.distance(k.print, k.legs), self.others.distance(k.print, k.legs)
-            if a and b and a[1] == b[1]:                    # legs against body says nothing about who it is
-                k.look = 0.85 * k.look + 0.15 * clamp((b[0] - a[0]) * 8.0, -1.5, 1.5)
+            if a and b:
+                # Legs against body says little. But when one of them was only ever seen close up and the other only
+                # further off, comparing everything still tells people apart: 49 of 50 right, 2 of 102 wrong (2026-12-31).
+                lead = b[0] - a[0] if a[1] == b[1] else self.others.nearest(k.print) - self.target.nearest(k.print)
+                k.look = 0.85 * k.look + 0.15 * clamp(lead * 8.0, -1.5, 1.5)
+                off, them = self.target.off(k.print), self.others.nearest(k.print)
+                k.off = off if k.off is None else 0.8 * k.off + 0.2 * off
+                k.close_n = k.close_n + 1 if off < CLOSE and them - off > LEAD else 0
+                mine, theirs = self.target.off(k.print, k.legs), self.others.nearest_kind(k.print, k.legs)
+                if k.strays < 0 or mine is not None and theirs is not None and mine - theirs > STRAY:   # like with like
+                    k.strays += 1
+                else:
+                    k.strays = 0 if k.close_n else max(0, k.strays - 1)
             if k.unbroken:
                 # Nobody came near since it was known who this is. Only both kinds of
                 # evidence together, strongly, may overrule that.
-                if k.belief > 0 and k.look < -0.6 and k.vlm < -1.0:
+                if k.belief > 0 and len(k.odd) >= ODD_N and k.second is None:
+                    k.second = []
+                if k.second is not None and len(k.second) >= 2:
+                    says, k.second = sum(k.second) / len(k.second), None
+                    if says < 0:
+                        k.unbroken, k.belief, k.look, k.before = False, min(k.belief, 1.0), 0.0, None
+                        k.strays, k.vlm, k.vlm_n, k.past, k.odd = 0, says, 1, Looks(), []
+                        self.events.append((t, "track %d now looks more like somebody else" % k.id))
+                    else:
+                        k.strays = -STRAY_REST
+                elif k.belief > 0 and k.look < -0.6 and k.vlm < -1.0:
                     k.unbroken = False
                     self.events.append((t, "track %d no longer looks like the target" % k.id))
                 else:
@@ -380,7 +516,7 @@ class Tracker(object):
                      and k.seen_t == t and not k.touching), None)
         for k in self.tracks:
             if (held and k is not held and k.seen_t == t and k.hits >= NEW_AFTER and not k.unbroken and not k.mixed
-                    and not k.touching and overlap(k.box, held.box) < 0.1):
+                    and not k.part and not k.touching and overlap(k.box, held.box) < 0.1):
                 k.belief, k.unbroken = -3.0, True
         # People in doubt who are in view together are compared with each other: "which of
         # these is more like the target" is right far more often than judging one alone.
@@ -394,10 +530,18 @@ class Tracker(object):
             want = clamp(2.0 * look, -1.5, 1.5) + clamp(1.2 * vlm, -1.7, 1.7) * (k.vlm_n > 0)
             if look * vlm <= 0 or not k.vlm_n:
                 want = clamp(want, -1.2, 1.2)               # one kind of evidence alone is never enough
-            if known and known == self.most_others and k.vlm > -0.5:
+            if known and known == self.most_others and k.vlm > -0.5 and k.look > 0.1 and (k.off or 9.0) < 0.6:
                 want = max(want, 0.8)       # everyone else we know is standing elsewhere: worth turning towards
+            if k.look < 0 and (k.off or 9.0) > UNCLEAR:
+                want = min(want, 1.2)       # less unlike the target than the others in view isn't enough: the target may be hidden
+            if k.close_n >= CLOSE_N and k.vlm > -0.8 and not any(o.close_n >= CLOSE_N for o in rest):
+                want = 3.0
+            elif k.off is not None and k.off < UNCLEAR and k.look > 0.3 and k.vlm_n >= 2 and k.vlm > 0.4:
+                want = 3.0                          # a fair likeness: the VLM decides
+            elif k.vlm_n >= 3 and k.vlm > VLM_ALONE and k.look > -0.6 and (k.off or 9.0) < UNLIKE:
+                want = 3.0                          # too close up to look alike, but the VLM keeps saying so
             k.belief += 0.25 * (want - k.belief)
-            if abs(k.belief) > SURE and k.vlm_n >= 2:
+            if abs(k.belief) > SURE and (k.vlm_n >= 2 or k.close_n >= CLOSE_N):
                 k.unbroken = True
                 k.mixed = {}
         # Two people mixed up with each other: knowing one tells who the other is. If a third
@@ -419,8 +563,16 @@ class Tracker(object):
                 self.holder = best.id
             self.last = (t, best.x, best.y, best.vx, best.vy) if best.t == t else self.last
         for k in self.tracks:                               # learn only from people we are certain about
-            if k.seen_t == t and k.unbroken and not k.touching and abs(k.belief) > 2.6:
-                (self.target if k.belief > 0 else self.others).add(k.print, k.legs, k.ref)
+            if k.seen_t == t and k.unbroken and not k.touching and not k.part and abs(k.belief) > 2.6:
+                if k.belief < 0:
+                    self.others.add(k.print, k.legs, k.ref)
+                    continue
+                k.odd = (k.odd + [(k.print, k.legs, k.ref)])[-10:]
+                if k.strays <= 0:                           # odd looks wait until the doubt has passed
+                    for p, legs, ref in k.odd:
+                        self.target.add(p, legs, ref)
+                        self.target.trust(p, legs)
+                    k.odd = []
 
     # ---- the VLM ----
     def question(self, t):
@@ -428,11 +580,11 @@ class Tracker(object):
         if not self.chosen or self.asking is not None:
             return None
         ready = [k for k in self.tracks if k.seen_t == t and k.hits >= NEW_AFTER and not k.touching]
-        open_ = [k for k in ready if not k.unbroken and t - k.vlm_t > 0.3]
+        open_ = [k for k in ready if (not k.unbroken or k.second is not None) and t - k.vlm_t > 0.3]
         if open_:
             k = min(open_, key=lambda k: k.vlm_t)
         else:
-            old = [k for k in ready if k.belief >= SURE and t - k.vlm_t > VLM_AUDIT_S]
+            old = [k for k in ready if k.belief >= SURE and not k.part and t - k.vlm_t > VLM_AUDIT_S]
             if not old:
                 return None
             k = old[0]
@@ -446,6 +598,13 @@ class Tracker(object):
             if k.id == tid:
                 k.vlm = clamp(score, -2.0, 2.0) if not k.vlm_n else 0.5 * k.vlm + 0.5 * clamp(score, -2.0, 2.0)
                 k.vlm_n += 1
+                if k.second is not None:
+                    k.second.append(score)
+
+    def alone(self, t):
+        """Nobody but the target seen lately. Only then may the robot swing round quickly: in simulation
+        a quick turn with others about let the track pass to the wrong person far more often."""
+        return t - self.company_t > COMPANY_S
 
     # ---- for the control loop ----
     def report(self, t, yaw=0.0):
@@ -462,7 +621,8 @@ class Tracker(object):
             state = "follow" if t - k.seen_t < 0.2 else "carried" if k.how == "lidar" and k.t == t else "coast"
             x, y = k.at(t)
             return dict(state=state, track=k, bearing=math.atan2(y, x) - yaw, dist=math.hypot(x, y))
-        maybe = [k for k in self.tracks if k.belief >= MAYBE and k.seen_t == t and k.hits >= NEW_AFTER]
+        maybe = [k for k in self.tracks if k.belief >= MAYBE and k.seen_t == t and k.hits >= NEW_AFTER
+                 and (k.off is None or k.off < UNLIKE or k.vlm > 0.5)]
         if maybe:
             k = max(maybe, key=lambda k: k.belief)
             return dict(state="check", track=k, bearing=math.atan2(k.y, k.x) - yaw, dist=math.hypot(k.x, k.y))

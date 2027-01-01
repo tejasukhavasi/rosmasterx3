@@ -234,7 +234,7 @@ class Session(object):
             if tr.chosen and tr.knows_others and not self.qwen.busy:
                 k = tr.question(t)
                 if k:
-                    mine, others = tr.target.show(k.legs), tr.others.show(k.legs)
+                    mine, others = tr.target.show(k.print, True), tr.others.show(k.print, False)
                     if not (mine and others and self.qwen.ask((self.round, "same", k.id), "compare", mine, others, k.ref)):
                         tr.asking = None
             for e in tr.events[self.shown if self.shown <= len(tr.events) else 0:]:
@@ -319,25 +319,32 @@ class Session(object):
 
 
 class BlackBox(object):
-    """Saves the pictures around every loss, 2 s before to 3 s after, to find out why it happened.
-    They show whoever was there: they stay in pi_reports/ on this Mac, the newest 30 losses only."""
+    """Saves the pictures, depth and lidar around every loss, 2 s before to 3 s after, to find out why it happened.
+    The same when you click on somebody while it follows, from 15 s before: it may have had the wrong person.
+    They show whoever was there: they stay in pi_reports/ on this Mac, the newest 30 only."""
 
     WHERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "pi_reports", "lost")
 
     def __init__(self):
         self.last, self.until, self.held, self.dir = [], None, False, None
 
-    def add(self, f, people, out):
+    def add(self, f, people, out, clicked=False):
         row = dict(t=f["t"], state=out["state"], bearing=out["bearing"], dist=out["dist"], doing=f.get("doing"), did=f.get("did"),
                    pose=f["pose"], people=[dict(box=p["box"], conf=p["conf"], outline=p["outline"]) for p in people],
                    target=list(out["track"].box) if out["track"] else None)
-        self.last = [x for x in self.last if f["t"] - x[0]["t"] < 2.0] + [(row, f["jpeg"])]
+        row["scan"] = f["scan"]
+        self.last = [x for x in self.last if f["t"] - x[0]["t"] < 15.0] + [(row, f["jpeg"], f["depth"])]
+        if clicked and self.held and self.until is None:
+            self.until = f["t"] + 3.0
+            self.dir = os.path.join(self.WHERE, time.strftime("%m%d-%H%M%S") + "-click")
+            self.keep = list(self.last)
+            return
         if out["state"] == "follow":
             self.held = True
         elif self.held and out["state"] == "search" and self.until is None:
             self.held, self.until = False, f["t"] + 3.0
             self.dir = os.path.join(self.WHERE, time.strftime("%m%d-%H%M%S"))
-            self.keep = list(self.last)
+            self.keep = [x for x in self.last if f["t"] - x[0]["t"] < 2.0]
             return
         if self.until is not None:
             self.keep.append(self.last[-1])
@@ -347,11 +354,14 @@ class BlackBox(object):
 
     def _save(self, where, rows):
         os.makedirs(where, exist_ok=True)
-        for i, (_, jpeg) in enumerate(rows):
+        for i, (_, jpeg, depth) in enumerate(rows):
             with open("%s/%03d.jpg" % (where, i), "wb") as o:
                 o.write(jpeg)
+            if depth:
+                with open("%s/%03d-depth.png" % (where, i), "wb") as o:
+                    o.write(depth)
         with open(where + "/what.json", "w") as o:
-            json.dump([r for r, _ in rows], o)
+            json.dump([r[0] for r in rows], o)
         for old in sorted(os.listdir(self.WHERE))[:-30]:
             shutil.rmtree(os.path.join(self.WHERE, old), ignore_errors=True)
 
@@ -509,12 +519,13 @@ class App(object):
                 elif not s.go:
                     self.went = a
                 self.robot = f
-                out = self.session.frame(f)
+                clicked = s.click is not None
+                out = s.frame(f)
                 k = out["track"]
-                self.feed.tell({"target": {"t": f["t"], "state": out["state"], "dist": out["dist"] and round(out["dist"], 3),
+                self.feed.tell({"target": {"t": f["t"], "state": out["state"], "alone": self.session.track.alone(f["t"]), "dist": out["dist"] and round(out["dist"], 3),
                                            "bearing": None if out["bearing"] is None else round(out["bearing"], 4)}})
                 self.tell_drive()
-                self.box.add(f, s.seen[1], out)
+                self.box.add(f, s.seen[1], out, clicked)
                 self.out, self.at = out, time.time()
                 took.append(self.at - a)
                 n += 1
