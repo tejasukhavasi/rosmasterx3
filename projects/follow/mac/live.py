@@ -15,24 +15,21 @@ import math
 import multiprocessing as mp
 import os
 import re
-import shutil
 import signal
-import socket
-import socketserver
-import struct
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from feed import Feed, OwnPage, Server          # noqa: E402
 from people_finder import PeopleFinder          # noqa: E402
 from tracker import Tracker                     # noqa: E402
 
 LIDAR_FRONT = 0
+DRIVES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "pi_reports", "drives")     # no pictures in these
 # How well someone must fit the words (mean of up to 5 looks). In rec-130221 the wrong person, alone in
 # view, reached 1.0 and the right one was often lower than that, so in between the page asks you.
 SURE_FIT, MAYBE_FIT = 1.0, 0.3
@@ -43,57 +40,6 @@ CLEAR_LEAD = 1.0            # with several people in view, being this far ahead 
 QUIET_S = 2.5               # no pictures for this long: GO has to be pressed again (it stands still long before)
 PAGE_S = 3.0                # the robot only moves while the page is open and in view
 COLOURS = dict(follow=(0, 220, 0), carried=(0, 200, 255), coast=(255, 200, 0), check=(255, 140, 0), search=(255, 60, 60), idle=(160, 160, 160))
-
-
-# ---- the link ----
-class Feed(object):
-    """Keeps the newest picture from the robot. Connects again by itself."""
-
-    def __init__(self, port):
-        self.port, self.sock, self.talking = port, None, threading.Lock()
-        self.new = threading.Condition()
-        self.frame, self.count, self.skipped = None, 0, 0
-        threading.Thread(target=self._run, daemon=True).start()
-
-    def _run(self):
-        while True:
-            try:
-                s = socket.create_connection(("127.0.0.1", self.port), timeout=3)
-                s.settimeout(3)
-                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                f = s.makefile("rb")
-                self.sock = s
-                while True:
-                    n = f.read(4)
-                    if len(n) < 4:
-                        break
-                    h = json.loads(f.read(struct.unpack("<I", n)[0]))
-                    h["jpeg"], h["depth"] = f.read(h["jpeg"]), f.read(h["depth"])
-                    self.tell({"got": h["seq"]})
-                    with self.new:
-                        self.skipped += self.frame is not None
-                        self.frame, self.count = h, self.count + 1
-                        self.new.notify()
-            except (OSError, ValueError):
-                pass
-            self.sock = None
-            time.sleep(0.5)
-
-    def tell(self, msg):
-        s = self.sock
-        if s is not None:
-            try:
-                with self.talking:
-                    s.sendall((json.dumps(msg) + "\n").encode())
-            except OSError:
-                pass
-
-    def next(self, timeout=0.5):
-        with self.new:
-            if self.frame is None:
-                self.new.wait(timeout)
-            f, self.frame = self.frame, None
-            return f
 
 
 # ---- Qwen, in its own process ----
@@ -159,6 +105,7 @@ class Session(object):
         self.said, self.shown = [], 0
         self.changed = lambda: None         # called when GO, distance or speed change, so the robot hears at once
         self.go, self.keep, self.top, self.why = False, 1.2, 0.5, ""
+        self.missing = ["no word from the robot yet"]    # what has to be put right before GO; the robot checks it too
         self.follow(who)
 
     def follow(self, who):
@@ -181,7 +128,7 @@ class Session(object):
         """GO, Stop, closer, further, slower, faster, from the page."""
         with self.lock:
             if "go" in b:
-                self.go, self.why = b["go"] is True and self.track.chosen, ""
+                self.go, self.why = b["go"] is True and self.track.chosen and not self.missing, ""
             self.keep = round(max(0.8, min(3.0, self.keep + float(b.get("closer", 0)))), 1)
             self.top = round(max(0.2, min(0.7, self.top + float(b.get("faster", 0)))), 1)
         self.changed()
@@ -216,7 +163,7 @@ class Session(object):
                     self.fits.setdefault(tid, []).append(value)
                 else:
                     tr.answer(tid, value)
-            out = tr.update(t, people, depth, f["scan"], f["pose"][2])
+            out = tr.update(t, people, depth, f["scan"], f["pose"][2], f["pose"][:2])
             if self.click:
                 self._clicked(t, people)
                 out = tr.report(t, f["pose"][2])
@@ -321,7 +268,7 @@ class Session(object):
 class BlackBox(object):
     """Saves the pictures, depth and lidar around every loss, 2 s before to 3 s after, to find out why it happened.
     The same when you click on somebody while it follows, from 15 s before: it may have had the wrong person.
-    They show whoever was there: they stay in pi_reports/ on this Mac, the newest 30 only."""
+    They show whoever was there: they stay in pi_reports/ on this Mac. Nothing is deleted by itself: these are the test clips."""
 
     WHERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "pi_reports", "lost")
 
@@ -362,8 +309,6 @@ class BlackBox(object):
                     o.write(depth)
         with open(where + "/what.json", "w") as o:
             json.dump([r[0] for r in rows], o)
-        for old in sorted(os.listdir(self.WHERE))[:-30]:
-            shutil.rmtree(os.path.join(self.WHERE, old), ignore_errors=True)
 
 
 # ---- the page ----
@@ -394,28 +339,8 @@ $('k').textContent='Keeps '+s.keep.toFixed(1)+' m away';$('t').textContent='Up t
 WORDS = dict(follow="Got them", carried="Lost sight, the lidar still has them", coast="Just lost them", check="That may be them, checking", search="Looking for them")
 
 
-class Page(BaseHTTPRequestHandler):
+class Page(OwnPage):
     app = None
-
-    def log_message(self, *a):
-        pass
-
-    def _mine(self):
-        """Only this Mac's own browser page may use this, not some other website open in it."""
-        host = "127.0.0.1:%d" % self.server.server_port
-        ok = self.headers.get("Host") in (host, host.replace("127.0.0.1", "localhost"))
-        o = self.headers.get("Origin")
-        if not ok or (o and o.split("//")[-1] != self.headers.get("Host")):
-            self.send_error(403)
-            return False
-        return True
-
-    def _send(self, body, kind):
-        self.send_response(200)
-        self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
 
     def do_GET(self):
         if not self._mine():
@@ -460,15 +385,6 @@ class Page(BaseHTTPRequestHandler):
             self.send_error(400)
 
 
-class Server(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def server_bind(self):
-        """Without the standard version's name lookup, which can take 15 s and more here."""
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
-
-
 class App(object):
     def __init__(self, args):
         self.feed, self.qwen = Feed(args.port), Qwen()
@@ -476,6 +392,7 @@ class App(object):
         self.session.changed = self.tell_drive
         self.rows, self.out, self.at, self.info = [], None, 0.0, ""
         self.watched, self.robot, self.went, self.box = 0.0, {}, 0.0, BlackBox()
+        self.record = None                      # every step of a drive, for tools/drive_report.py
 
     def status(self):
         s, live = self.session, time.time() - self.at < 1.0
@@ -491,13 +408,29 @@ class App(object):
             text = "Type who to follow, or click on them."
         r = self.robot if live else {}
         move = "" if not live else "The wheels are locked." if not r.get("drives") else \
-            "Moving: %s%s" % (r.get("doing"), " (%s)" % r["note"] if r.get("note") else "") if s.go else s.why or "Standing still."
-        return {"text": text, "info": self.info, "move": move, "go": s.go, "ready": bool(live and s.track.chosen and r.get("drives")),
+            "Moving: %s%s" % (r.get("doing"), " (%s)" % r["note"] if r.get("note") else "") if s.go else \
+            " ".join(filter(None, [s.why, "Before GO: " + "; ".join(s.missing) + "." if s.missing else ""])) or "Ready. Standing still."
+        rec = r.get("rec") or {}
+        if rec.get("trouble"):
+            move += " NOT recording: %s." % rec["trouble"]
+        elif rec.get("on"):
+            move += " Recording, %d MB%s." % (rec["MB"], ", %d pictures left out" % rec["left_out"] if rec["left_out"] else "")
+        return {"text": text, "info": self.info, "move": move, "go": s.go, "ready": bool(live and s.track.chosen and r.get("drives") and not s.missing),
                 "keep": s.keep, "top": s.top}
 
     def tell_drive(self):
         s = self.session
         self.feed.tell({"drive": {"go": s.go, "keep": s.keep, "top": s.top}})
+
+    def note_drive(self, f, out, k, took):
+        """One line for every picture: what was seen, and what the robot did since the last one (STEP in drive_report.py)."""
+        if self.record is None:
+            os.makedirs(DRIVES, exist_ok=True)
+            self.record = open(os.path.join(DRIVES, time.strftime("%m%d-%H%M%S.jsonl")), "w", buffering=1)
+        r = lambda v: None if v is None else round(float(v), 3)
+        self.record.write(json.dumps({"t": f["t"], "state": out["state"], "bearing": r(out["bearing"]), "dist": r(out["dist"]), "took": r(took),
+                                      "box": [round(float(v)) for v in k.box] if k else None, "people": len(self.session.seen[1]), "go": self.session.go,
+                                      "keep": self.session.keep, "top": self.session.top, "volts": f.get("volts"), "steps": f.get("steps", [])}) + "\n")
 
     def run(self, seconds, log):
         t0 = shown = time.time()
@@ -515,18 +448,24 @@ class App(object):
                     s.halt("the robot went quiet.")
                 if s.go and f.get("held") and self.robot.get("held"):
                     if a - self.went > 1.0:                 # the robot wants GO pressed again
-                        s.halt("the connection dropped for a moment.")
+                        s.halt((f.get("why") or "the connection dropped for a moment") + ".")
                 elif not s.go:
                     self.went = a
                 self.robot = f
+                s.missing = f.get("missing", ["the robot runs an older version"]) if f.get("drives") else []
                 clicked = s.click is not None
                 out = s.frame(f)
                 k = out["track"]
                 self.feed.tell({"target": {"t": f["t"], "state": out["state"], "alone": self.session.track.alone(f["t"]), "dist": out["dist"] and round(out["dist"], 3),
-                                           "bearing": None if out["bearing"] is None else round(out["bearing"], 4)}})
+                                           "bearing": None if out["bearing"] is None else round(out["bearing"], 4),
+                                           "box": [round(float(v)) for v in k.box] if k else None, "people": len(s.seen[1])}})     # the last two: for the recording
+                if f.get("task") != (s.who or ""):           # what this drive is about, for the recording
+                    self.feed.tell({"about": {"set": "follow", "task": s.who or ""}})
                 self.tell_drive()
                 self.box.add(f, s.seen[1], out, clicked)
                 self.out, self.at = out, time.time()
+                if f.get("drives"):
+                    self.note_drive(f, out, k, self.at - a)
                 took.append(self.at - a)
                 n += 1
                 if log:

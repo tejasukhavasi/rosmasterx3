@@ -33,6 +33,7 @@ CLEAR = 0.5                 # two people are told apart by movement if swapping 
 # can't be. Looking like that half second again, twice within a second, clears them: in rec-130221
 # the same person was within 0.40 of it in 83% of pictures, the other person in 1%.
 HANDOVER, SAME_LOOK = (0.25, 0.12, 0.25, 0.55), 0.40
+TOO_NEAR = 0.7              # m: someone who turns up this near the target may be its other leg, so nothing is learned from it
 LEG_WIDE = 0.25             # m, something narrower than this is one leg
 STRIDE = 0.5                # m, one person's two legs are at most this far apart
 HANDOVER_PART = (0.25, 0.35, 0.45)      # the same for legs, without looks: one leg or the other may be found
@@ -60,6 +61,11 @@ VLM_AUDIT_S = 2.0           # recheck the target this often even when all seems 
 
 def clamp(v, lo, hi):
     return max(lo, min(hi, v))
+
+
+def wrap(a):
+    """The same angle between -pi and pi. The robot may have turned round any number of times."""
+    return (a + math.pi) % (2 * math.pi) - math.pi
 
 
 def overlap(a, b):
@@ -109,8 +115,7 @@ def lidar_things(scan, front):
 
 class Scenery(object):
     """Lidar things that stay put are furniture and walls, not people. Remembers how
-    long each 15 cm patch of floor has been occupied without a person being there.
-    (Patches turn with the robot; when it drives they simply start again.)"""
+    long each 15 cm patch of floor has been occupied without a person being there."""
 
     def __init__(self):
         self.patch = {}
@@ -267,6 +272,7 @@ class Tracker(object):
         self.stood = {}                 # track id -> (t, x, y): where others, certainly not the target, were last seen
         self.company_t = -1e9           # when anyone besides the target was last seen
         self.holder = None              # id of the track that currently is the target
+        self.where = None               # where the robot was at the last picture
 
     # ---- choosing ----
     def choose(self, box):
@@ -295,8 +301,10 @@ class Tracker(object):
         return any(self.others.seen.values())
 
     # ---- one camera frame ----
-    def update(self, t, people, depth=None, scan=None, yaw=0.0):
-        """people: from PeopleFinder. Returns a dict for the control loop, see report()."""
+    def update(self, t, people, depth=None, scan=None, yaw=0.0, where=(0.0, 0.0)):
+        """people: from PeopleFinder. yaw, where: the robot's heading and position in the room.
+        Returns a dict for the control loop, see report()."""
+        self._drove(where)
         dets = []
         for p in people:
             box = p["box"]
@@ -318,12 +326,25 @@ class Tracker(object):
                 if k.seen_t == t and k.belief <= -SURE and k.unbroken and not k.part and not k.touching and k.z:
                     self.stood[k.id] = t, k.x, k.y
             self.stood = {i: q for i, q in self.stood.items() if t - q[0] < STOOD_S}
-            if any(k.seen_t == t and k.id != self.holder and k.hits >= NEW_AFTER and not k.part for k in self.tracks):
+            # Someone who turns up alone while the target is gone is most likely the target coming back.
+            here = [k for k in self.tracks if k.seen_t == t and k.hits >= NEW_AFTER and not k.part]
+            if any(k.belief <= -SURE or any(math.hypot(k.x - o.x, k.y - o.y) > TOO_NEAR for o in here) for k in here):
                 self.company_t = t
         for k in self.tracks:                               # watch everyone, so that a choice starts with many looks
             if k.seen_t == t and not k.touching and not k.part and (k.unbroken or not self.chosen):
                 k.past.add(k.print, k.legs, k.ref)
         return self.report(t, yaw)
+
+    def _drove(self, where):
+        """Everything is measured from the robot, along the room's axes: when it drives, what it remembers moves the other way."""
+        if self.where is not None:
+            dx, dy = where[0] - self.where[0], where[1] - self.where[1]
+            for k in self.tracks:
+                k.x, k.y = k.x - dx, k.y - dy
+            if self.last:
+                self.last = (self.last[0], self.last[1] - dx, self.last[2] - dy) + self.last[3:]
+            self.stood = {i: (q[0], q[1] - dx, q[2] - dy) for i, q in self.stood.items()}
+        self.where = tuple(where)
 
     def _legs(self, t, dets):
         """One person, one detection: drop a box around one leg inside the box around both, and pieces of
@@ -371,7 +392,7 @@ class Tracker(object):
             reach = 0.45 + MAX_SPEED * min(t - k.t, 0.5) * 0.6
             pa = math.atan2(py, px)
             for i, d in enumerate(dets):
-                da = abs(pa - math.atan2(d["y"], d["x"])) * max(0.5, math.hypot(px, py))   # sideways, metres
+                da = abs(wrap(pa - math.atan2(d["y"], d["x"]))) * max(0.5, math.hypot(px, py))   # sideways, metres
                 dr = abs(math.hypot(px, py) - math.hypot(d["x"], d["y"]))                  # nearer / further
                 gap = math.hypot(da, dr * (0.25 if d["guess"] else 0.7))
                 if gap > reach:
@@ -395,7 +416,7 @@ class Tracker(object):
             k, d = by_id[kid], dets[i]
             if k.unbroken and self.knows_others:
                 px, py = k.at(t)
-                side = abs(math.atan2(py, px) - math.atan2(d["y"], d["x"])) * max(0.5, math.hypot(px, py))
+                side = abs(wrap(math.atan2(py, px) - math.atan2(d["y"], d["x"]))) * max(0.5, math.hypot(px, py))
                 far = abs(math.hypot(px, py) - math.hypot(d["x"], d["y"])) if d["z"] and k.z else 0.0
                 same_place = d["z"] and k.z and side < 0.05 and far < 0.10 and t - k.seen_t < 0.12
                 legs = d["part"] or k.part
@@ -433,8 +454,10 @@ class Tracker(object):
             return
         c, s = math.cos(yaw), math.sin(yaw)
         things = [(x * c - y * s, x * s + y * c) for x, y in lidar_things(scan, self.lidar_front)]
-        self.scenery.look(t, things, [k.at(t) for k in self.tracks])
-        things = [p for p in things if not self.scenery.is_fixed(t, p)]
+        rx, ry = self.where                                 # furniture stays put in the room, not beside the robot
+        room = lambda p: (p[0] + rx, p[1] + ry)
+        self.scenery.look(t, [room(p) for p in things], [room(k.at(t)) for k in self.tracks])
+        things = [p for p in things if not self.scenery.is_fixed(t, room(p))]
         things = [p for p in things if not any(k.seen_t == t and math.hypot(p[0] - k.x, p[1] - k.y) < 0.4 for k in self.tracks)]
         for k in lost:
             px, py = k.at(t)
@@ -516,7 +539,8 @@ class Tracker(object):
                      and k.seen_t == t and not k.touching), None)
         for k in self.tracks:
             if (held and k is not held and k.seen_t == t and k.hits >= NEW_AFTER and not k.unbroken and not k.mixed
-                    and not k.part and not k.touching and overlap(k.box, held.box) < 0.1):
+                    and not k.part and not k.touching and overlap(k.box, held.box) < 0.1
+                    and math.hypot(k.x - held.x, k.y - held.y) > TOO_NEAR):
                 k.belief, k.unbroken = -3.0, True
         # People in doubt who are in view together are compared with each other: "which of
         # these is more like the target" is right far more often than judging one alone.
@@ -620,13 +644,13 @@ class Tracker(object):
         if k is not None and t - k.t < COAST_S:
             state = "follow" if t - k.seen_t < 0.2 else "carried" if k.how == "lidar" and k.t == t else "coast"
             x, y = k.at(t)
-            return dict(state=state, track=k, bearing=math.atan2(y, x) - yaw, dist=math.hypot(x, y))
+            return dict(state=state, track=k, bearing=wrap(math.atan2(y, x) - yaw), dist=math.hypot(x, y))
         maybe = [k for k in self.tracks if k.belief >= MAYBE and k.seen_t == t and k.hits >= NEW_AFTER
                  and (k.off is None or k.off < UNLIKE or k.vlm > 0.5)]
         if maybe:
             k = max(maybe, key=lambda k: k.belief)
-            return dict(state="check", track=k, bearing=math.atan2(k.y, k.x) - yaw, dist=math.hypot(k.x, k.y))
+            return dict(state="check", track=k, bearing=wrap(math.atan2(k.y, k.x) - yaw), dist=math.hypot(k.x, k.y))
         if self.last is None:
             return dict(state="search", track=None, bearing=0.0, dist=None)
         t0, x, y, vx, vy = self.last
-        return dict(state="search", track=None, bearing=math.atan2(y + vy * 0.7, x + vx * 0.7) - yaw, dist=None)
+        return dict(state="search", track=None, bearing=wrap(math.atan2(y + vy * 0.7, x + vx * 0.7) - yaw), dist=None)

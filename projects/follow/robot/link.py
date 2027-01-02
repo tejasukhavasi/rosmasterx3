@@ -127,6 +127,7 @@ class Link(object):
 
 
 WALK_S = 0.4                # s over which the target's walking speed is smoothed
+LEAD_S = 0.6                    # s: how far ahead of an old picture their walk is carried on at most
 
 
 def clamp(v, most=2.0):
@@ -146,6 +147,7 @@ class Target(object):
         self.spot = None                    # (t, x, y) where they were last seen for sure
         self.vx = self.vy = 0.0             # how they were walking then, m/s in the room
         self.ages = []                      # picture taken -> target known, seconds
+        self.recent = []                    # (when, the same) for the last 2 s
 
     def moved(self, t, pose):
         self.poses.append((t,) + tuple(pose))
@@ -189,26 +191,41 @@ class Target(object):
                 if dt > 0.02:
                     self.spot = t, self.x, self.y
         self.ages.append(now - t)
+        self.recent = [r for r in self.recent if now - r[0] < 2.0] + [(now, now - t)]
+
+    def slow(self, now):
+        """Is the link to the Mac too slow to follow someone? Returns what is wrong, or ""."""
+        ages = sorted(a for w, a in self.recent if now - w < 2.0)
+        if len(ages) < 16:
+            return "the Wi-Fi is slow: %d pictures a second, needs 8" % (len(ages) // 2)
+        late = ages[int(len(ages) * 0.8)]
+        return "the Wi-Fi is slow: pictures %.1f s late" % late if late > 0.4 else ""
 
     def now(self, now):
         """{"state", "bearing", "dist", "age"} as seen from where the robot is now, or None.
-        Also "away": how fast they walk away from the robot (m/s), and "spot": where they were last
+        Also "at": the same place in the room, "round": how fast they move round the robot (rad/s), "away": how fast they walk away from the robot (m/s), and "spot": where they were last
         seen for sure, {"bearing", "dist", "age", "leaves": the way they were walking, or None}."""
         if self.said is None or now - self.said["t"] > self.STALE_S or not self.poses:
             return None
         _, x, y, a = self.poses[-1]
         out = {"state": self.said["state"], "bearing": None, "dist": None, "age": now - self.said["t"], "away": 0.0, "spot": None,
-               "alone": self.said["alone"]}
+               "alone": self.said["alone"], "round": 0.0, "at": None}
         if self.spot:
             dx, dy = self.spot[1] - x, self.spot[2] - y
             walking = math.hypot(self.vx, self.vy) > 0.25
             out["spot"] = {"bearing": wrap(math.atan2(dy, dx) - a), "dist": math.hypot(dx, dy), "age": now - self.spot[0],
-                           "leaves": wrap(math.atan2(self.vy, self.vx) - a) if walking else None}
+                           "leaves": wrap(math.atan2(self.vy, self.vx) - a) if walking else None,
+                           "xy": self.spot[1:], "v": (self.vx, self.vy)}
             if self.said["state"] == "follow":
                 out["away"] = (self.vx * dx + self.vy * dy) / max(0.1, math.hypot(dx, dy))
         if self.x is not None:
-            out["dist"] = math.hypot(self.x - x, self.y - y)
-            out["bearing"] = math.atan2(self.y - y, self.x - x) - a
+            # They walked on since the picture was taken.
+            lead = min(out["age"], LEAD_S) if self.said["state"] == "follow" and math.hypot(self.vx, self.vy) > 0.2 else 0.0
+            X, Y = self.x + lead * self.vx, self.y + lead * self.vy
+            out["dist"], out["at"] = math.hypot(X - x, Y - y), (X, Y)
+            out["bearing"] = math.atan2(Y - y, X - x) - a
+            if self.said["state"] == "follow":                  # rad/s they move round the robot
+                out["round"] = ((X - x) * self.vy - (Y - y) * self.vx) / max(0.5, out["dist"]) ** 2
         elif self.a is not None:
             out["bearing"] = self.a - a
         if out["bearing"] is not None:

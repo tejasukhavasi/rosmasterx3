@@ -55,6 +55,7 @@ class Recording(object):
         self.yaw_t = np.array([r[0] for r in rows] or [0.0])
         gz = np.array([-r[3] for r in rows] or [0.0])          # the gyro counts right turns as positive; we count left
         self.yaw = np.concatenate([[0], np.cumsum(gz[1:] * np.diff(self.yaw_t))]) if len(rows) > 1 else np.zeros(1)
+        self.yaw += float(os.environ.get("FACING", 0))      # rad: as if the robot had been facing another way; must change nothing
 
     def jpeg(self, n, colour=False):
         raw = open("%s/%03d-color.jpg" % (self.path, n), "rb").read()

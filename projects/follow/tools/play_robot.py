@@ -58,7 +58,7 @@ for m, (jpeg, depth) in zip(meta, pics):
     time.sleep(max(0, t0 + m["t"] - time.monotonic()))
     t, h = time.monotonic(), float(np.interp(m["t"], yaw_t, yaw))
     target.moved(t, [0.0, 0.0, h])
-    wish = follower.step(t, target.now(t), h)
+    wish = follower.step(t, target.now(t), (0.0, 0.0, h))
     extra = {"drives": True, "doing": follower.doing, "held": follower.held}     # nothing moves: there is no robot
     link.offer(lambda m=m, t=t, h=h, jpeg=jpeg, depth=depth, extra=extra: (dict(extra, t=t, n=m["n"], pose=[0.0, 0.0, h], scan=m["lidar"]), jpeg, depth))
 time.sleep(0.5)

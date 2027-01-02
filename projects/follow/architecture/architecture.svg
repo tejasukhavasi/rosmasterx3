@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1700 1708" width="1700" height="1708" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-<title>Follow bot architecture v0</title>
+<title>Follow bot architecture v1</title>
 <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6b7385"/></marker><marker id="wifi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c07a12"/></marker></defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
 <rect x="98" y="142" width="1504" height="412" rx="14" fill="#eef7f6"/>
@@ -106,13 +106,15 @@
 <rect x="912" y="973" width="174.4" height="22" rx="11" fill="#1c7c43"/>
 <text x="922.0" y="988.0" font-size="12" fill="#ffffff" font-weight="600" text-anchor="start">7 questions/s · measured</text>
 </g>
-<g><title>Motion control: 30 Hz (setting). robot/follow.py, once per camera picture inside hub.py; first driven 2026-12-31</title>
+<g><title>Motion control: 30 Hz (setting). robot/follow.py once per camera picture inside hub.py, routes from robot/planner.py 5/s; the planner has only driven in simulation</title>
 <rect x="510" y="1116" width="290" height="138" rx="9" fill="#ffffff" stroke="#2b7f78" stroke-width="1.6" stroke-dasharray="9 4"/>
 <text x="524.0" y="1141.0" font-size="15" fill="#1f2430" font-weight="600" text-anchor="start">Motion control</text>
 <text x="788.0" y="1140.0" font-size="11" fill="#5b6272" text-anchor="end">prototype</text>
 <text x="524.0" y="1162.0" font-size="12.5" fill="#5b6272" text-anchor="start">Turns to the target, matches their speed,</text>
-<text x="524.0" y="1178.0" font-size="12.5" fill="#5b6272" text-anchor="start">keeps the distance you set. When it loses</text>
-<text x="524.0" y="1194.0" font-size="12.5" fill="#5b6272" text-anchor="start">them, drives to where they were last seen</text>
+<text x="524.0" y="1178.0" font-size="12.5" fill="#5b6272" text-anchor="start">keeps the distance you set. Maps the room,</text>
+<text x="524.0" y="1194.0" font-size="12.5" fill="#5b6272" text-anchor="start">drives round furniture and corners, and</text>
+<text x="524.0" y="1210.0" font-size="12.5" fill="#5b6272" text-anchor="start">when it loses them goes to where they can</text>
+<text x="524.0" y="1226.0" font-size="12.5" fill="#5b6272" text-anchor="start">have walked</text>
 <rect x="522" y="1223" width="107.0" height="22" rx="11" fill="#dfe4ec"/>
 <text x="532.0" y="1238.0" font-size="12" fill="#2f3a4d" font-weight="600" text-anchor="start">30 Hz · setting</text>
 </g>
@@ -187,9 +189,9 @@
 <rect x="1613.8" y="702.0" width="84.4" height="34" rx="4" fill="#ffffff" fill-opacity="0.93"/>
 <text x="1656.0" y="715.0" font-size="12" fill="#1f2430" text-anchor="middle">robot moves,</text>
 <text x="1656.0" y="730.0" font-size="12" fill="#1f2430" text-anchor="middle">view changes</text>
-<text x="98.0" y="46.0" font-size="26" fill="#1f2430" font-weight="600" text-anchor="start">Follow bot architecture v0</text>
+<text x="98.0" y="46.0" font-size="26" fill="#1f2430" font-weight="600" text-anchor="start">Follow bot architecture v1</text>
 <text x="98.0" y="72.0" font-size="14" fill="#5b6272" text-anchor="start">The Mac works out who to follow and where they are. The robot decides whether it is safe to move.</text>
-<text x="1602.0" y="46.0" font-size="13" fill="#5b6272" text-anchor="end">2026-12-31</text>
+<text x="1602.0" y="46.0" font-size="13" fill="#5b6272" text-anchor="end">2027-01-02</text>
 <rect x="98.0" y="91" width="77.0" height="22" rx="11" fill="#1c7c43"/><text x="108.0" y="106.0" font-size="12" fill="#ffffff" font-weight="600" text-anchor="start">measured</text>
 <rect x="185.0" y="91" width="120.7" height="22" rx="11" fill="#dfe4ec"/><text x="195.0" y="106.0" font-size="12" fill="#2f3a4d" font-weight="600" text-anchor="start">hardware setting</text>
 <rect x="315.7" y="91" width="143.1" height="22" rx="11" fill="#fff1d6"/><text x="325.7" y="106.0" font-size="12" fill="#8a5300" font-weight="600" text-anchor="start">target, not shown yet</text>

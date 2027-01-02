@@ -14,9 +14,10 @@ There is no `requirements.txt`, no test suite, and no lint config in this repo. 
 
 ## Layout
 
+- `TODO.md` — every feature request and open bug, and whether development is on hold. Read it first, keep it up to date.
 - `rosmaster/` — Yahboom's app as shipped (plus small fixes). Everything under "Architecture" below is about this.
 - `projects/<name>/` — our own work, one folder per autonomous behaviour; `projects/README.md` has the conventions. A project doesn't import from another project; move shared code out only when a second project needs it.
-  - `projects/follow/` — follow a person or thing. Start with its `README.md` and `NOTES.md`.
+  - `projects/follow/` — follow a person or thing. Start with its `LEARNINGS.md` and `BUGS.md`, then `README.md`; `NOTES.md` is the history. File new bugs in `BUGS.md`, with a line in `TODO.md`.
 - `tools/` — looking after the robot, not tied to a project. `tools/pi.sh` is the one entry point from the Mac: it handles diagnostics, backup and repair, and hands every other command to `projects/$PROJECT/pi.sh` (default `follow`).
 - `samples/` — Yahboom's notebooks.
 - Not in git: `.venv/` (Mac Python packages; always use it), `pi_reports/` (recordings and logs from the robot, showing people's faces: never commit or upload), `pi_backup/`.

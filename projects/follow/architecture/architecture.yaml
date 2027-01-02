@@ -13,8 +13,8 @@
 # state       working / prototype / planned
 # place       [column, row], size [columns, rows]
 
-version: 0
-date: 2026-12-31
+version: 1
+date: 2027-01-02
 title: Follow bot
 summary: The Mac works out who to follow and where they are. The robot decides whether it is safe to move.
 
@@ -95,8 +95,8 @@ blocks:
     area: robot_drive
     place: [1, 4]
     name: Motion control
-    does: Turns to the target, matches their speed, keeps the distance you set. When it loses them, drives to where they were last seen
-    rate: {value: "30 Hz", basis: setting, source: "robot/follow.py, once per camera picture inside hub.py; first driven 2026-12-31"}
+    does: Turns to the target, matches their speed, keeps the distance you set. Maps the room, drives round furniture and corners, and when it loses them goes to where they can have walked
+    rate: {value: "30 Hz", basis: setting, source: "robot/follow.py once per camera picture inside hub.py, routes from robot/planner.py 5/s; the planner has only driven in simulation"}
     state: prototype
   - id: gate
     area: robot_drive

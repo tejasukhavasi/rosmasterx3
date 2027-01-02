@@ -24,7 +24,7 @@ import time
 import cv2 as cv
 import numpy as np
 
-SDK_DIR = os.path.expanduser("~/pyorbbecsdk/install/lib")
+SDK_DIR = os.environ.get("ORBBEC_SDK") or os.path.expanduser("~/pyorbbecsdk/install/lib")
 
 
 def sdk_available():

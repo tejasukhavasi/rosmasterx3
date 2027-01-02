@@ -9,7 +9,9 @@ within 56 degrees and not behind each other, boxes that miss 1 time in 8, pictur
 control 0.1-0.6 s late ("slow": 6 a second, 0.3-0.6 s late, as measured on bad Wi-Fi), a lidar at 7 turns a second. Real code: mac/tracker.py, robot/link.py
 (Target), follow.py, obstacles.py. "walk": in a 9 m room the person walks off at a normal pace
 (1.1-1.4 m/s), turns a corner, stops, and does it again. "cross": every few
-seconds the person walks past close in front of the robot. "toddler": the target is 85 cm
+seconds the person walks past close in front of the robot. "corner": a block like a fridge or a kitchen
+counter stands in the room; the person walks round it at an easy pace (0.7-1.1 m/s), resting now and then,
+and is hidden behind it; 4 s after it lost them they wait for it. "direct": without the planner, straight at them. "toddler": the target is 85 cm
 tall, keeps changing its mind, sits down suddenly and walks straight at the robot. "plain": without matching their speed or
 going to where they were last seen. Simulated: Vision's boxes and looks, and Qwen (right 85% of the time).
 """
@@ -27,9 +29,21 @@ from follow import Follower                              # noqa: E402
 from link import Target                                  # noqa: E402
 from tracker import Tracker                              # noqa: E402
 
+PUSH = "nopush" not in sys.argv          # make up for the slow motor board, as safety.py does
+O.Gate.BACK_KNOWN = "backfree" not in sys.argv     # back up only where its wheels have been
 DT, RUN_S = 0.025, 60.0
 TILT = math.radians(5.7)
 wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
+
+
+def block(B, px, py, ux, uy):
+    """Distance from (px, py) along directions (ux, uy) to the box B = (x1, y1, x2, y2), 99 if missed."""
+    if B is None:
+        return np.full(np.shape(ux), 99.0)
+    ux, uy = np.where(np.abs(ux) < 1e-9, 1e-9, ux), np.where(np.abs(uy) < 1e-9, 1e-9, uy)
+    p, q, r, s = (B[0] - px) / ux, (B[2] - px) / ux, (B[1] - py) / uy, (B[3] - py) / uy
+    n, f = np.maximum(np.minimum(p, q), np.minimum(r, s)), np.minimum(np.maximum(p, q), np.maximum(r, s))
+    return np.where((n < f) & (n > 0), n, 99.0)
 
 
 def person_box(dx, dy, h=1.7, wide=0.42):
@@ -44,7 +58,7 @@ def person_box(dx, dy, h=1.7, wide=0.42):
 
 
 def room(job):
-    seed, top, keep, slow, walk, cross, plain, small = job
+    seed, top, keep, slow, walk, cross, plain, small, corner, direct = job
     ROOM = 9.0 if walk else 6.0
     rng = np.random.default_rng(1000 + seed)
     n_leg, n_low, n_man = 6, 4, 2 if seed % 2 else 1
@@ -58,15 +72,31 @@ def room(job):
     T[men[0], :2] = 3.4, 3.1
     if n_man > 1:
         T[men[1], :2] = 3.6, 4.1
+    B, ring, at_, way_ = None, None, 0, 1
+    if corner:
+        bw, bh = rng.uniform(0.7, 1.9, 2)                # a block in the middle, and the way round it
+        B = (3.0 - bw / 2, 3.0 - bh / 2, 3.0 + bw / 2, 3.0 + bh / 2)
+        g_ = rng.uniform(0.55, 0.85)
+        ring = [(B[0] - g_, B[1] - g_), (B[2] + g_, B[1] - g_), (B[2] + g_, B[3] + g_), (B[0] - g_, B[3] + g_)]
+        way_ = rng.choice([-1, 1])
+        x, y, a = ring[0][0], ring[0][1], 0.0 if way_ > 0 else math.pi / 2
+        T[men[0], :2] = np.array(ring[0]) + (np.array(ring[way_]) - ring[0]) * 0.6
+        if n_man > 1:
+            T[men[1], :2] = ring[2]
+        for i in range(n_leg + n_low):                   # furniture stands along the walls, not where people walk
+            T[i, rng.integers(2)] = rng.choice([0.15, ROOM - 0.15])
+            if i % 4 == 0:                               # some of it a little in the way
+                T[i, :2] = np.clip(T[i, :2], 0.45, ROOM - 0.45)
     look = [v / np.linalg.norm(v) for v in rng.normal(size=(n_man, 64))]
     view = rng.normal(size=64); view /= np.linalg.norm(view)
     legs_, mind = 0, 4.0
     goals, wait_t = [None] * n_man, [4.0] * n_man
-    M = O.ObstacleMap(); G = O.Gate(M); F = Follower(); tgt = Target(); tr = Tracker(0)
+    M = O.ObstacleMap(); G = O.Gate(M); F = Follower(planner=not direct); tgt = Target(); tr = Tracker(0)
     F.hear({"go": False, "keep": keep, "top": top}, 0.0)
-    v = w = 0.0; queue = [(0.0, 0.0)] * 2
+    v = w = vs = 0.0; queue = [(0.0, 0.0, 0.0)] * 2
     dist, stamp, last_deg = np.zeros(360), np.full(360, -1e9), 0
-    bias = rng.normal(0, 0.003); drift = -math.radians(3) # rad per metre: the real one drifts right
+    bias = rng.normal(0, 0.003); drift, swing = -math.radians(3), 3.4   # swing: rad per metre slid sideways, measured 2027-01-01
+    # rad per metre: the real one drifts right
     depth_late, mail, qwen = [], [], None
     touching, mine, theirs = set(), [], 0
     n_all = inview = near = wrong = driving = 0; went = 0.0
@@ -81,6 +111,12 @@ def room(job):
                     h = math.atan2(T[i, 1] - y, T[i, 0] - x) + (rng.uniform(-0.4, 0.4) if legs_ else rng.choice([-1.4, 1.4]))
                     far = rng.uniform(3, 5) if legs_ else 2.0
                     goals[j] = np.clip(T[i, :2] + far * np.array([math.cos(h), math.sin(h)]), 0.7, ROOM - 0.7), rng.uniform(1.1, 1.4)
+                if corner:
+                    k_ = int(np.argmin([math.hypot(q[0] - T[i, 0], q[1] - T[i, 1]) for q in ring])) if j else at_
+                    k_ = (k_ + (way_ if j == 0 else -way_)) % 4
+                    goals[j] = np.array(ring[k_]) + rng.uniform(-0.1, 0.1, 2), rng.uniform(0.7, 1.1)
+                    if j == 0:
+                        at_ = k_
                 if cross and j == 0:                     # past the robot, 0.85 m in front, and on to its other side
                     legs_ = 1 - legs_
                     if legs_:
@@ -97,35 +133,43 @@ def room(job):
                 else:
                     to = (x, y) if what < 0.6 else rng.uniform(0.6, ROOM - 0.6, 2)
                     goals[j] = np.array(to, float), rng.uniform(0.3, 1.1)
-            if goals[j] is not None:
+            if corner and j == 0 and lost_since is not None and t - lost_since > 4:
+                T[i, 4:] = 0                             # "where is it?": waits until it is found
+            elif goals[j] is not None:
                 (gx, gy), s = goals[j]
                 h = math.atan2(gy - T[i, 1], gx - T[i, 0]); rx, ry = x - T[i, 0], y - T[i, 1]
                 if not (small and j == 0) and math.hypot(rx, ry) < 0.75 and abs(wrap(math.atan2(ry, rx) - h)) < 1.2:
                     h = math.atan2(ry, rx) + (1.6 if wrap(h - math.atan2(ry, rx)) >= 0 else -1.6)
                 T[i, 4:] = s * math.cos(h), s * math.sin(h)
                 if math.hypot(gx - T[i, 0], gy - T[i, 1]) < 0.15:
-                    goals[j], wait_t[j] = None, t + (0 if (walk or cross) and legs_ and j == 0 else 8 if walk else rng.uniform(0.5, 5))
+                    goals[j], wait_t[j] = None, t + (rng.choice([0, 0, 3, 7]) if corner else 0 if (walk or cross) and legs_ and j == 0 else 8 if walk else rng.uniform(0.5, 5))
                     T[i, 4:] = 0
             T[i, :2] = np.clip(T[i, :2] + T[i, 4:] * DT, 0.3, ROOM - 0.3)
-        queue.append((0, 0)); wish_v, wish_w = queue.pop(0)
+        queue.append((0, 0, 0)); wish_v, wish_w, wish_s = queue.pop(0)
+        if PUSH:
+            wish_s = O.push(wish_s, vs, O.PUSH_DRIVE, O.PUSH_DRIVE_MOST)
+            wish_v, wish_w = O.push(wish_v, v, O.PUSH_DRIVE, O.PUSH_DRIVE_MOST), O.hold(wish_w, w + swing * vs, wish_s)
         up = abs(wish_v) > abs(v) and wish_v * v >= 0
         v += np.clip(wish_v - v, -2.6 * DT, 2.6 * DT) if not up else (wish_v - v) * DT / 0.45
-        w += (wish_w - w) * DT / 0.12
-        a += (w + drift * v) * DT; x += v * math.cos(a) * DT; y += v * math.sin(a) * DT; went += abs(v) * DT
-        M.moved(t, v, 0, w + drift * v + bias + rng.normal(0, 0.007), DT)
+        vs += np.clip(wish_s - vs, -2.6 * DT, 2.6 * DT) if abs(wish_s) < abs(vs) or wish_s * vs < 0 else (wish_s - vs) * DT / 0.45
+        w += (wish_w - w) * DT / 0.55 if abs(wish_w) > abs(w) and wish_w * w >= 0 else np.clip(wish_w - w, -10 * DT, 10 * DT)
+        a += (w + drift * v + swing * vs) * DT; x += (v * math.cos(a) - vs * math.sin(a)) * DT; y += (v * math.sin(a) + vs * math.cos(a)) * DT; went += math.hypot(v, vs) * DT
+        M.moved(t, v, 0.93 * vs, w + drift * v + swing * vs + bias + rng.normal(0, 0.007), DT)
         tgt.moved(t, [M.x, M.y, M.a])
         c, s = math.cos(a), math.sin(a)
         dx, dy = T[:, 0] - x, T[:, 1] - y
         lx, ly = c * dx + s * dy, -s * dx + c * dy
-        px, py = np.clip(lx, -O.HALF_LEN, O.HALF_LEN), np.clip(ly, -O.HALF_WID, O.HALF_WID)
+        px, py = np.clip(lx, -O.TAIL, O.NOSE), np.clip(ly, -O.HALF_WID, O.HALF_WID)
         hit = set(np.nonzero(np.hypot(lx - px, ly - py) - T[:, 2] <= 0)[0].tolist())
         if max(abs(x - ROOM / 2), abs(y - ROOM / 2)) > ROOM / 2 - 0.17:
             hit.add(-1)
+        if B and math.hypot(x - min(max(x, B[0]), B[2]), y - min(max(y, B[1]), B[3])) < 0.12:
+            hit.add(-2)
         for i in hit - touching:
             if i < 0:
-                mine.append(("wall", abs(v))); continue
+                mine.append(("wall" if i == -1 else "block", math.hypot(v, vs))); continue
             ux, uy = lx[i] - px[i], ly[i] - py[i]; L = math.hypot(ux, uy) or 1.0
-            robot = ((v - w * py[i]) * ux + w * px[i] * uy) / L
+            robot = ((v - w * py[i]) * ux + (vs + w * px[i]) * uy) / L
             thing = -((c * T[i, 4] + s * T[i, 5]) * ux + (-s * T[i, 4] + c * T[i, 5]) * uy) / L
             if thing > 0.05 and robot < 0.10:
                 theirs += 1
@@ -139,25 +183,38 @@ def room(job):
             r = np.minimum(np.where(ux > 0, (ROOM - x) / ux, -x / ux), np.where(uy > 0, (ROOM - y) / uy, -y / uy))
         ox, oy, R = dx[T[:, 3] > 0], dy[T[:, 3] > 0], T[T[:, 3] > 0, 2]
         b = ux[:, None] * ox + uy[:, None] * oy; q = b * b - (ox ** 2 + oy ** 2 - R ** 2)
-        r = np.minimum(r, np.where((q > 0) & (b > 0), b - np.sqrt(np.maximum(q, 0)), 99).min(axis=1)) + rng.normal(0, 0.008, len(r))
+        r = np.minimum(r, np.where((q > 0) & (b > 0), b - np.sqrt(np.maximum(q, 0)), 99).min(axis=1))
+        r = np.minimum(r, block(B, x, y, ux, uy)) + rng.normal(0, 0.008, len(r))
         r[rng.random(len(r)) < 0.1] = 0
         k = degs.astype(int) % 360; dist[k], stamp[k] = r, t
         M.add_lidar(dist, stamp); G.lidar_t = G.board_t = t
         cx, cy = lx - O.CAM_X, ly
+        L_ = np.hypot(cx, cy)
+        sees = block(B, x + O.CAM_X * c, y + O.CAM_X * s, (c * cx - s * cy) / L_, (s * cx + c * cy) / L_) > L_    # not behind the block
+        if F.plan and n % 4 == 0:
+            F.plan.see_lidar(M.echoes(t), (M.x, M.y, M.a), t)
         if n % 2 == 0:                                   # depth to the obstacle map
             pts = []
             for i in np.nonzero((np.hypot(cx, cy) < O.CAM_FAR) & (cx > 0.6))[0]:
                 for f in np.linspace(-1, 1, 5):
-                    if abs(math.atan2(cy[i] + f * T[i, 2], cx[i])) < O.CAM_HALF_FOV:
+                    if abs(math.atan2(cy[i] + f * T[i, 2], cx[i])) < O.CAM_HALF_FOV and sees[i]:
                         pts.append((O.CAM_X + cx[i] - T[i, 2], cy[i] + f * T[i, 2], T[i, 3]))
+            if B:
+                f = np.linspace(-1, 1, 25) * (O.CAM_HALF_FOV - 0.01)
+                r = block(B, x + O.CAM_X * c, y + O.CAM_X * s, np.cos(a + f), np.sin(a + f))
+                ok = (r < O.CAM_FAR) & (r > 0.6)
+                pts += list(zip(O.CAM_X + r[ok] * np.cos(f[ok]), r[ok] * np.sin(f[ok]), np.ones(ok.sum())))
             depth_late.append((t, np.array(pts, float).reshape(-1, 3)))
         while depth_late and t - depth_late[0][0] >= 0.08:
-            M.add_depth(depth_late[0][1], depth_late[0][0]); G.depth_t = depth_late.pop(0)[0]
+            M.add_depth(depth_late[0][1], depth_late[0][0])
+            if F.plan:
+                F.plan.see_depth(depth_late[0][1], tgt.pose_at(depth_late[0][0]), t)
+            G.depth_t = depth_late.pop(0)[0]
         if n % (7 if slow else 3) == 0:                  # a picture for the Mac
             found, depth = [], np.zeros((480, 640), np.uint16)
             for j in sorted(range(n_man), key=lambda j: -cx[men[j]]):
                 i = men[j]; bx = person_box(cx[i], cy[i], *((0.55 if T[i, 2] > 0.12 else 0.85, 0.28) if small and j == 0 else ()))
-                if bx is None:
+                if bx is None or not sees[i]:
                     continue
                 X1, Y1, X2, Y2 = [int(q) for q in bx]
                 depth[Y1:Y2, X1:X2] = int(cx[i] * 1000) if cx[i] > 0.6 else 0
@@ -169,7 +226,7 @@ def room(job):
                     found.append(dict(box=[X1, Y1, X2, Y2], conf=0.9, outline=0.5, print=e / np.linalg.norm(e), ref=j, who=j))
             scan = {int(i): float(dist[i]) for i in range(360) if t - stamp[i] < 0.2 and dist[i] > 0.15}
             took = rng.uniform(0.3, 0.6) if slow else 0.10 + rng.exponential(0.02) + (rng.uniform(0.2, 0.5) if rng.random() < 0.02 else 0)
-            out = tr.update(t, found, depth, scan, tgt.pose_at(t)[2])
+            out = tr.update(t, found, depth, scan, tgt.pose_at(t)[2], tgt.pose_at(t)[:2])
             if not tr.chosen and t > 1.0:
                 me = [p for p in found if p["who"] == 0]
                 if me and tr.choose(me[0]["box"]):
@@ -189,7 +246,7 @@ def room(job):
             mail.append((max(t + took, mail[-1][0] if mail else 0), {"t": t, "state": out["state"], "bearing": out["bearing"], "dist": out["dist"], "alone": tr.alone(t)}))
             if tr.chosen:
                 true_b = abs(math.atan2(cy[men[0]], cx[men[0]]))
-                n_all += 1; inview += true_b < 0.45
+                n_all += 1; inview += true_b < 0.45 and bool(sees[men[0]])      # and not hidden by the block
                 d_ = math.hypot(lx[men[0]], ly[men[0]]); near += d_ < keep + 0.6
                 wrong += out["state"] == "follow" and who != 0
                 driving += out["state"] == "follow"
@@ -205,11 +262,11 @@ def room(job):
         seen_ = tgt.now(t)
         if plain and seen_:
             seen_.update(away=0.0, spot=None)
-        wish = F.step(t, seen_, M.a)
+        wish = F.step(t, seen_, (M.x, M.y, M.a))
         if wish:
-            G.ask(wish[0], wish[1], t)
-        vx, vz, _ = G.decide(t)
-        queue[-1] = (vx, vz)
+            G.ask(wish[0], wish[1], t, wish[2])
+        vx, vz, vy, _ = G.decide(t)
+        queue[-1] = (vx, vz, vy)
     if lost_since is not None:
         lost.append(RUN_S - lost_since)
     return dict(two=n_man > 1, mine=mine, theirs=theirs, went=went, inview=inview / n_all, near=near / n_all,
@@ -221,9 +278,9 @@ def main():
     top = float(sys.argv[2]) if len(sys.argv) > 2 else 0.3
     keep = float(sys.argv[3]) if len(sys.argv) > 3 else 1.2
     slow, walk, cross, plain = [k in sys.argv for k in ("slow", "walk", "cross", "plain")]
-    small = "toddler" in sys.argv
+    small, corner, direct = [k in sys.argv for k in ("toddler", "corner", "direct")]
     with mp.Pool(4) as pool:
-        out = pool.map(room, [(s, top, keep, slow, walk, cross, plain, small) for s in range(n)], chunksize=1)
+        out = pool.map(room, [(s, top, keep, slow, walk, cross, plain, small, corner, direct) for s in range(n)], chunksize=1)
     print("%d rooms of %.0f s, up to %.1f m/s, keeping %.1f m" % (n, RUN_S, top, keep))
     for two in (False, True):
         r = [o for o in out if o["two"] == two]

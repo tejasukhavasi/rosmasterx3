@@ -1,0 +1,96 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Drive</title><meta name=viewport content="width=device-width">
+<style>
+:root{--bg:#f4f4f1;--ink:#1f2321;--soft:#5d6561;--line:#cfd3cf;--card:#fff;--go:#187a3a;--stop:#c02222;--warn:#a34b00}
+@media(prefers-color-scheme:dark){:root{--bg:#151817;--ink:#e8ebe9;--soft:#9aa39e;--line:#343a37;--card:#1e2321;--warn:#ffad5c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui}
+main{max-width:1240px;margin:0 auto;padding:16px;display:grid;gap:12px}
+#see{display:grid;grid-template-columns:1fr;gap:12px}@media(min-width:820px){#see{grid-template-columns:4fr 3fr}}canvas{display:block;width:100%;border-radius:8px;background:#0b0d0c}
+#key{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--soft);font-size:13px}#key i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;border:1px solid #0006}
+#say{min-height:3.1em}#held{font-weight:600;color:var(--warn);min-height:1.4em}#doing{min-height:1.4em}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+button{font:inherit;font-weight:700;font-size:20px;color:#fff;border:0;border-radius:8px;padding:14px;flex:1;min-width:130px}
+#go{background:var(--go)}#go:disabled{background:#8a918d}#stop{background:var(--stop)}button:focus-visible,input:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+input{font:inherit;flex:1;min-width:220px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+kbd{display:inline-block;min-width:38px;text-align:center;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);font:600 14px system-ui}
+kbd.on{background:var(--go);border-color:var(--go);color:#fff}.what{color:var(--soft);font-size:14px;margin-right:10px}
+#num{color:var(--soft);font-variant-numeric:tabular-nums;font-size:14px}
+</style>
+<main>
+<div id=see><canvas id=pic width=640 height=480 role=img aria-label="What the robot's camera sees"></canvas><canvas id=top width=720 height=720 role=img aria-label="The room from above, the robot in the middle looking up"></canvas></div>
+<div id=key><span><i style=background:#fff></i>lidar sees it now</span><span><i style=background:#ff9d3c></i>camera sees it now</span><span><i style="background:none;border:2px solid #ffd24a"></i>only remembered</span><span><i style=background:#ff4d4d></i>floor ends</span><span><i style=background:#35463e></i>free, camera checked the floor</span><span><i style=background:#20282f></i>free for the lidar only</span><span><i style=background:#0b0d0c></i>not seen yet</span><span><i style="background:none;border:2px dashed #fff"></i>asked</span><span><i style=background:#3ddc84></i>allowed</span></div>
+<div id=say role=status><div id=held></div><div id=doing>Waiting for the robot...</div></div>
+<div class=row><button id=go disabled>GO</button><button id=stop>Stop</button></div>
+<div class=row><span><kbd data-k=ahead>W</kbd> <kbd data-k=back>S</kbd></span><span class=what>drive</span><span><kbd data-k=left>A</kbd> <kbd data-k=right>D</kbd></span><span class=what>turn</span>
+<kbd data-k=fast>Shift</kbd><span class=what>faster</span><kbd>Space</kbd><span class=what>stop</span></div>
+<div class=row><label for=task class=what>What are you doing?</label><input id=task maxlength=200 placeholder="e.g. follow mum round the kitchen corner" autocomplete=off></div>
+<div id=num></div>
+</main>
+<script>
+const $=i=>document.getElementById(i),ME=Math.random().toString(36).slice(2),post=(p,b)=>fetch(p,{method:'POST',body:JSON.stringify({page:ME,...b})}).catch(()=>{});
+const KEY={KeyW:'ahead',ArrowUp:'ahead',KeyS:'back',ArrowDown:'back',KeyA:'left',ArrowLeft:'left',KeyD:'right',ArrowRight:'right',ShiftLeft:'fast',ShiftRight:'fast'};
+let down=new Set(),n=0,seen=0,S={go:false,seq:-1},pic=$('pic').getContext('2d');
+const on=k=>[...down].some(c=>KEY[c]===k);
+function tell(){                                     // which keys are down, and which picture that was decided on
+  post('/keys',{n:n++,seen,ahead:on('ahead')-on('back'),turn:on('left')-on('right'),fast:on('fast')});
+  document.querySelectorAll('kbd[data-k]').forEach(e=>e.classList.toggle('on',on(e.dataset.k)));}
+function letGo(){if(down.size){down.clear();tell()}}
+function stop(why){letGo();S.go=false;post('/drive',{go:false,why:why||''})}
+const typing=()=>document.activeElement===$('task');
+addEventListener('keydown',e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey){letGo();return}     // the Mac never says when a letter is let go while Cmd is down
+  if(e.code==='Escape'||(e.code==='Space'&&!typing())){e.preventDefault();stop();return}
+  if(typing()||!(e.code in KEY))return;
+  e.preventDefault();if(!down.has(e.code)){down.add(e.code);tell()}});
+addEventListener('keyup',e=>{if(down.delete(e.code))tell()});
+addEventListener('blur',()=>stop(S.go?'another window was in front':''));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop(S.go?'the page was hidden':'')});
+addEventListener('pagehide',()=>navigator.sendBeacon('/drive',JSON.stringify({page:ME,go:false,why:'the page was closed'})));
+setInterval(tell,100);
+$('go').onclick=()=>{$('go').blur();post('/drive',{go:true,task:$('task').value.trim()})};$('stop').onclick=()=>stop();
+$('task').onchange=()=>post('/drive',{task:$('task').value.trim()});$('task').onkeydown=e=>{if(e.key==='Enter')$('task').blur()};
+const deg=r=>Math.round(r*180/Math.PI)+'°/s',ms=v=>v.toFixed(2)+' m/s';
+function show(s){
+  $('go').disabled=s.go||s.wrong.length>0;$('go').textContent=s.go?'Driving':'GO';
+  const locked=s.drives===false?' The wheels are locked: it shows what would happen.':'';
+  $('doing').textContent=(!s.live?'Waiting for the robot...':s.go?s.doing[0].toUpperCase()+s.doing.slice(1)+'.':s.wrong.length?'Before GO: '+s.wrong.join('; ')+'.':'Ready. Press GO, then use the keys.')+(s.live?locked:'');
+  $('held').textContent=s.go&&s.want&&held(s)?'Held back: '+s.note+why(s.cause):!s.go&&s.why?'Stopped: '+s.why+'.':'';
+  const r=s.rec||{};
+  $('num').textContent=!s.live||!s.want?'':`asked ${ms(s.want[0])} ${deg(s.want[1])} · allowed ${ms(s.did[0])} ${deg(s.did[1])} · really ${ms(s.speed||0)} ${deg(s.turn||0)} · ${s.fps} pictures/s, your view is ${(s.old||0).toFixed(2)} s old · ${s.volts?s.volts.toFixed(1)+' V':'battery ?'}`+
+    (r.trouble?' · NOT recording: '+r.trouble:r.on?` · recording, ${Math.round(r.MB)} MB`+(r.left_out?`, ${r.left_out} pictures left out`:''):'');}
+const held=s=>s.note&&(Math.abs(s.want[0]-s.did[0])>.02||Math.abs(s.want[1]-s.did[1])>.05);
+const why=c=>{if(!c)return '.';
+  const d=Math.hypot(...c.at).toFixed(2)+' m from its middle',old=c.ago>.9;
+  return ': '+(c.what===2?'the floor ends '+d:(c.what===0?'something low ':'something ')+d+(old?`, only remembered, last seen ${Math.round(c.ago)} s ago`:c.what===3?', the lidar sees it':', the camera sees it'))+'.'};
+// The room from above. Everything is drawn as [ahead, left] in metres from the robot.
+const top2=$('top').getContext('2d'),M=118,CX=360,CY=450,at=(a,l)=>[CX-l*M,CY-a*M],cells=document.createElement('canvas');let room=null;
+const SHADE=[[11,13,12],[32,40,47],[122,134,128],[122,134,128],[16,20,18],[53,70,62],[122,134,128],[122,134,128]];    // bits: 1 free, 2 wall, 4 floor looked at
+async function keepMap(m){
+  const im=await createImageBitmap(await(await fetch('data:image/png;base64,'+m.png)).blob(),{colorSpaceConversion:'none'});
+  cells.width=cells.height=m.n;const g=cells.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0);const d=g.getImageData(0,0,m.n,m.n);
+  for(let i=0;i<d.data.length;i+=4){const c=SHADE[d.data[i]&7];d.data[i]=c[0];d.data[i+1]=c[1];d.data[i+2]=c[2]}
+  g.putImageData(d,0,0);room=m;}
+function path(v,w,T){const p=[];let a=0,l=0,h=0;for(let t=0;t<=T;t+=.05){p.push(at(a,l));a+=v*Math.cos(h)*.05;l+=v*Math.sin(h)*.05;h+=w*.05}return p}
+function line(g,p,col,wide,dash){g.beginPath();p.forEach((q,i)=>i?g.lineTo(...q):g.moveTo(...q));g.strokeStyle=col;g.lineWidth=wide;g.setLineDash(dash||[]);g.stroke();g.setLineDash([])}
+function above(s){
+  const g=top2;g.setTransform(1,0,0,1,0,0);g.fillStyle='#0b0d0c';g.fillRect(0,0,720,720);
+  if(!s.now)return;
+  const[x,y,h]=s.now,c=Math.cos(h)*M,n=Math.sin(h)*M;
+  if(room){const k=room.cell,X=room.x-x,Y=room.y-y;g.imageSmoothingEnabled=false;
+    g.setTransform(-k*c,-k*n,k*n,-k*c,CX+n*X-c*Y,CY-c*X-n*Y);g.drawImage(cells,0,0);g.setTransform(1,0,0,1,0,0)}
+  g.font='15px system-ui';g.fillStyle='#8d9893';for(const r of[1,2,3]){g.beginPath();g.arc(CX,CY,r*M,0,7);g.strokeStyle='#ffffff26';g.lineWidth=1;g.stroke();g.fillText(r+' m',CX+5,CY-r*M-5)}
+  for(const b of[.49,-.49])line(g,[at(.03,0),at(.03+3.4*Math.cos(b),3.4*Math.sin(b))],'#ffffff40',1.5,[3,7]);
+  for(const[a,l,kind,age]of s.near||[]){const[u,v]=at(a,l);
+    if(kind===2){g.fillStyle='#ff4d4d';g.fillRect(u-7,v-7,14,14)}
+    else if(age<(kind===3?.4:.6)){g.fillStyle=kind===3?'#fff':'#ff9d3c';g.beginPath();g.arc(u,v,3.5,0,7);g.fill()}
+    else{g.strokeStyle=`rgba(255,210,74,${Math.max(.45,1-age/90)})`;g.lineWidth=2.5;g.strokeRect(u-4,v-4,8,8)}}
+  if(s.go&&s.want){line(g,path(s.want[0],s.want[1],1.5),'#fff',3,[7,6]);line(g,path(s.did[0],s.did[1],1.5),'#3ddc84',5)}
+  g.fillStyle='#3b82f6';g.beginPath();g.roundRect(...at(.11,.12),.24*M,.29*M,6);g.fill();g.fillStyle='#fff';g.beginPath();g.moveTo(...at(.08,0));g.lineTo(...at(-.02,.05));g.lineTo(...at(-.02,-.05));g.fill();
+  if(s.go&&s.cause&&held(s)){const[u,v]=at(...s.cause.at);g.strokeStyle='#ff4d4d';g.lineWidth=4;g.beginPath();g.arc(u,v,15,0,7);g.stroke()}}
+async function look(){
+  for(;;){try{
+    const b=await(await fetch('/frame?after='+S.seq)).arrayBuffer(),k=new DataView(b).getUint32(0,true),s=JSON.parse(new TextDecoder().decode(new Uint8Array(b,4,k)));
+    if(b.byteLength>4+k){const im=await createImageBitmap(new Blob([new Uint8Array(b,4+k)],{type:'image/jpeg'}));pic.drawImage(im,0,0,640,480);im.close();seen=s.t}
+    if(s.map)await keepMap(s.map);S=s;show(s);above(s);
+  }catch(e){$('doing').textContent='The program on the Mac is not running.';$('go').disabled=true;await new Promise(r=>setTimeout(r,500))}}}
+look();
+</script></html>

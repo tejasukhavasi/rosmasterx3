@@ -29,14 +29,24 @@ export PI
 case "$1" in
 backup)
     # Copy the robot-specific files to the Mac (read-only on the robot). Not a full disk image.
+    # Every backup gets a name of its own and only counts once it has been checked.
     B="$REPO/pi_backup"; mkdir -p "$B"
+    old="$(ls "$B"/robot-files*.tgz 2>/dev/null | grep -v SUSPECT | xargs -I{} stat -f '%m {}' "{}" | sort -n | tail -1 | cut -d' ' -f2-)"
+    when="$(date +%Y%m%d-%H%M%S)"; new="$B/robot-files-$when.tgz"
     ssh "$PI" 'cd / && tar czf - --ignore-failed-read --warning=no-file-changed \
         home/pi/Rosmaster etc/udev/rules.d boot/firmware/config.txt boot/firmware/cmdline.txt \
         usr/local/lib/python3.11/dist-packages \
-        $(cd / && ls -d home/pi/*.sh home/pi/*.py home/pi/Version.txt home/pi/.bashrc home/pi/.config/autostart 2>/dev/null) 2>/tmp/backup_errors.txt; \
-        echo "--- tar errors:" >&2; cat /tmp/backup_errors.txt >&2' > "$B/robot-files.tgz"
-    ssh "$PI" 'pip list 2>/dev/null; echo ---; dpkg --get-selections 2>&1 | head -3000; echo ---; ls -la ~ ; du -sh ~/* 2>/dev/null' > "$B/inventory.txt"
-    ls -lh "$B"; echo "Files in archive: $(tar tzf "$B/robot-files.tgz" | wc -l)"
+        home/pi/pyorbbecsdk/install/lib home/pi/pyorbbecsdk/sdk/lib/arm64 \
+        $(cd / && ls -d home/pi/*.sh home/pi/*.py home/pi/Version.txt home/pi/.bashrc home/pi/.config/autostart 2>/dev/null) 2>/dev/shm/backup_errors.txt; \
+        echo "--- tar errors:" >&2; cat /dev/shm/backup_errors.txt >&2' > "$new.part"
+    python3 "$REPO/tools/backup_check.py" "$new.part" ${old:+"$old"}
+    case $? in
+    0) mv "$new.part" "$new"; echo "Good: $new" ;;
+    2) mv "$new.part" "$B/robot-files-$when-SUSPECT.tgz"; echo "Kept as SUSPECT: see the files above. Older backups are untouched." ;;
+    *) mv "$new.part" "$new.broken"; echo "This backup is no good. Older backups are untouched."; exit 1 ;;
+    esac
+    ssh "$PI" 'pip list 2>/dev/null; echo ---; dpkg --get-selections 2>&1 | head -3000; echo ---; ls -la ~ ; du -sh ~/* 2>/dev/null' > "$B/inventory-$when.txt"
+    ls -lh "$B"
     ;;
 repair|repair2)
     n=1; [ "$1" = "repair2" ] && n=2

@@ -1,5 +1,7 @@
 # Conversation summary: follow bot and camera stool
 
+What to know before changing anything: [LEARNINGS.md](LEARNINGS.md). What is wrong: [BUGS.md](BUGS.md). This is the story.
+
 Paths are relative to `projects/follow/`. Covers work done with Claude on 2026-11-26 (follow bot, robot repair) and
 2026-12-23 (camera and stool design). Written 2026-12-31.
 
@@ -73,7 +75,7 @@ That drive also showed that the gyro counts right turns as positive (fixed in `s
   standing still, both low toys at 0.25 m/s or less (old guard: 195). 12 with people walking,
   mostly striding in from the side.
 - Known gaps: low things (under about 12 cm) beside or behind it, no detection of stairs
-  going down, and the robot's outline (30 x 28 cm) is an estimate to be measured.
+  going down (S1 in BUGS.md). The robot's outline is about 20 x 20 cm by the ruler (2027-01-01); 30 x 28 was a guess.
 - Depth camera, worked out from recordings: 10 cm high, tilted up 5.7 degrees, 3 cm ahead of the
   lidar. The wooden floor gives no depth reading at all.
 
@@ -144,7 +146,14 @@ Second real drive, 2026-12-31 evening (4 losses saved, 3 of them while following
   a click. All losses while following were at 0.7-1.3 m; further away it held on for 20 s.
 
 Next, in this order:
-1. Check the wheels one by one: turning is too weak.
+1. Turning is too weak because the **wheels slip** (`pi.sh turn-test`, 2027-01-01, smooth wood floor, 12.1 V).
+   All four wheels reach the speed they're told, but told 1.2 rad/s the robot turns 0.2-0.3, told 2.0 it turns
+   0.3-0.4. It grips up to about 0.4 rad/s, then lets go and turns slower the faster the wheels spin. Cause:
+   the **two back wheels (motor board end) are on each other's side**, seen in a photo from above: both left wheels
+   have rollers like / and both right ones like \ (camera end at the bottom). All four must form an X. As it was, the
+   back wheels push sideways instead of turning it. **Swapped and solved, 2027-01-01:** it now turns as fast as told, up
+   to 2 rad/s.
+   The board is also slow to react: `push()` in `robot/obstacles.py` asks for more until the gyro agrees.
 2. Hold on to legs by position and movement (lidar, depth) when the finder sees nobody.
 3. When someone crosses close by: turn towards them while backing away or sidestepping.
 
@@ -204,6 +213,35 @@ After that drive, not driven for real yet:
 - Crossing with only legs in view swings on a few looks: A from 21 s in `rec-130221` went 24 -> 52 of 56 with this change.
 - **Wi-Fi** lost 10-12% of packets in two of three tests that evening, power saving off. It then stands still or
   reacts late. `follow-check` fails at random because of it; run on the robot itself it passes.
+
+**First walk at an easy pace, 2027-01-01** (101 s of GO, sure 33 s; `pi_reports/drives`, `tools/drive_report.py`):
+
+- **Tight corner:** it drove straight at where the person was last seen, and stood against the fridge for 8.5 s.
+- **Wide corner:** the tracker's own fault. Facing backwards, the person's direction was off by a full turn, so it no
+  longer believed it was them. Fixed (`wrap` in `mac/tracker.py`). `rec-130221` played as if the robot faced
+  backwards: old 45% right and 4 pictures wrong, new 87% and none, the same as facing forwards.
+
+**The planner** (`robot/planner.py`, used by `robot/follow.py`), built after that walk:
+
+- A map of the room from lidar and depth, 8 cm cells, and a route round whatever is in the way.
+- Out of sight, it guesses where they can have walked (300 guesses, never through walls), rules out what the camera
+  sees empty, and goes to the best place left, for 25 s at most.
+- Told to turn and nothing happens for 1 s: it tries the other way round.
+- Simulated person walking round a block (`follow_sim.py ... corner`, 0.7 m/s, 48 rooms, half of them not used for
+  tuning): sure 33-36% of the time instead of 13%, found again after 6 s instead of 53 s, no bumps. The person waits
+  when it has lost them for 4 s. With a second person about, wrong 3.9% of the time.
+- "In view" for corner rooms was too high in results before this was fixed on 2027-01-01: it ignored the block in between.
+
+**It can't drive sideways.** Told 0.2 m/s sideways on this floor, the wheels report 15 cm and the robot moves 1-2 cm by
+the lidar, and swings round 35-45 deg unless the gyro holds it. So `SIDE_TOP = 0` in `robot/follow.py`. Worth checking:
+wheel rollers, dust, the floor. `tools/pi.sh turn-test slide` measures it again.
+
+**Second walk, 2027-01-01** (327 s of GO, sure 129 s, 29 m; battery 10.3 V; the first drive of the planner):
+
+- Long straight stretches went well, up to 3 m behind the person.
+- Two waits of about 20 s for the person's old footsteps, 55 s of turning to and fro on one spot, and long searches.
+  Each is a bug of its own now: F1 to F5 in BUGS.md.
+- "Was it its own doing?" is a new part of `tools/drive_report.py`: 25 of 56 times it had just turned away from them.
 
 ## Hardware findings
 

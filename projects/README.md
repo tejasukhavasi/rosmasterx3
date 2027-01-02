@@ -5,7 +5,7 @@ everything of its own: robot code, Mac code, design, tests and notes.
 
 | Project | What the robot does | State |
 |---|---|---|
-| [follow](follow/) | Follows a person you point out or describe, without bumping into things | Robot-only version runs. Mac-assisted v0 is designed, its tracker works on recordings |
+| [follow](follow/) | Follows a person you point out or describe, without bumping into things | Mac-assisted v0 drives and follows across a room; loses people round corners, can't see stairs |
 
 ## Layout of a project
 
@@ -14,7 +14,8 @@ Only `README.md` is needed; add the rest when there is something to put there.
 | Path | For |
 |---|---|
 | `README.md` | What it does, how to run it, what is where |
-| `NOTES.md` | Findings and open problems |
+| `NOTES.md` | Findings, as they came |
+| `LEARNINGS.md`, `BUGS.md` | What to know before changing it, and what is wrong: severity, evidence, done when |
 | `pi.sh` | Its commands for the robot (deploy, run, ...). `PROJECT=<name> tools/pi.sh <command>` reaches it too |
 | `robot/` | Runs on the Raspberry Pi |
 | `mac/` | Runs on the Mac |

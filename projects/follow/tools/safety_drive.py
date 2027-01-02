@@ -41,11 +41,11 @@ class Pilot(object):
         self.scan = self.n.get("scan", self.scan)
         return self.n
 
-    def go(self, vx, vz, secs, until=lambda n: False):
+    def go(self, vx, vz, secs, until=lambda n: False, vy=0.0):
         """Keep asking for this. Returns the news of every step."""
         out, end = [], time.monotonic() + secs
         while time.monotonic() < end:
-            self.ask.drive(vx, vz)
+            self.ask.drive(vx, vz, vy)
             out.append(self.look())
             if until(out[-1]):
                 break
@@ -71,7 +71,7 @@ def turned(before, after):
 
 def main(speed=0.3, news=safety.NEWS[1], first=0.0):
     p = Pilot(news)
-    end = time.monotonic() + 15
+    end = time.monotonic() + 40         # right after switching on, the camera program loads slowly
     while time.monotonic() < end:
         p.ask.drive(0.0, 0.0)
         n = p.look()

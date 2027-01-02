@@ -21,6 +21,8 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "robot"))
 import obstacles as O                                    # noqa: E402
 
+PUSH = "nopush" not in sys.argv          # make up for the slow motor board, as safety.py does
+O.Gate.BACK_KNOWN = "backfree" not in sys.argv     # back up only where its wheels have been
 DT, RUN_S, ROOM = 0.025, 60.0, 5.0
 
 
@@ -46,8 +48,8 @@ def room(job):
     T[:, 3] = np.r_[np.ones(n_leg), np.zeros(n_low), np.ones(n_man)]
     x, y, a = 2.5, 2.5, rng.uniform(-3, 3)
     T[np.hypot(T[:, 0] - x, T[:, 1] - y) < 0.6, 0] = 0.4
-    v = w = 0.0
-    queue = [(0.0, 0.0)] * 2                            # orders reach the wheels 0.05 s late
+    v = w = vs = 0.0
+    queue = [(0.0, 0.0, 0.0)] * 2                            # orders reach the wheels 0.05 s late
     M = O.ObstacleMap(); G = O.Gate(M)
     turn_s = 1.0 / rng.choice([4.7, 7.1])
     bias, slip = rng.normal(0, 0.005), rng.uniform(0.95, 1.05)
@@ -68,27 +70,31 @@ def room(job):
                     T[i, 4 + k] *= -1
             T[i, :2] += T[i, 4:] * DT
         # what the wheels do: slow to start, quick to stop
-        queue.append((0, 0)); wish_v, wish_w = queue.pop(0)
+        queue.append((0, 0, 0)); wish_v, wish_w, wish_s = queue.pop(0)
+        if PUSH:
+            wish_s = O.push(wish_s, vs, O.PUSH_DRIVE, O.PUSH_DRIVE_MOST)
+            wish_v, wish_w = O.push(wish_v, v, O.PUSH_DRIVE, O.PUSH_DRIVE_MOST), O.hold(wish_w, w + 3.4 * vs, wish_s)
         up = abs(wish_v) > abs(v) and wish_v * v >= 0
         v += np.clip(wish_v - v, -2.6 * DT, 2.6 * DT) if not up else (wish_v - v) * DT / 0.45
-        w += np.clip(wish_w - w, -10 * DT, 10 * DT)
-        a += w * DT; x += v * math.cos(a) * DT; y += v * math.sin(a) * DT; went += abs(v) * DT
-        M.moved(t, v * slip, 0, w + bias + rng.normal(0, 0.007), DT)
+        w += (wish_w - w) * DT / 0.55 if abs(wish_w) > abs(w) and wish_w * w >= 0 else np.clip(wish_w - w, -10 * DT, 10 * DT)
+        vs += np.clip(wish_s - vs, -2.6 * DT, 2.6 * DT) if abs(wish_s) < abs(vs) or wish_s * vs < 0 else (wish_s - vs) * DT / 0.45
+        a += (w + 3.4 * vs) * DT; x += (v * math.cos(a) - vs * math.sin(a)) * DT; y += (v * math.sin(a) + vs * math.cos(a)) * DT; went += math.hypot(v, vs) * DT
+        M.moved(t, v * slip, 0.9 * vs, w + 3.4 * vs + bias + rng.normal(0, 0.007), DT)
         c, s = math.cos(a), math.sin(a)
         # --- bumps
         dx, dy = T[:, 0] - x, T[:, 1] - y
         lx, ly = c * dx + s * dy, -s * dx + c * dy
-        px, py = np.clip(lx, -O.HALF_LEN, O.HALF_LEN), np.clip(ly, -O.HALF_WID, O.HALF_WID)
+        px, py = np.clip(lx, -O.TAIL, O.NOSE), np.clip(ly, -O.HALF_WID, O.HALF_WID)
         gap = np.hypot(lx - px, ly - py) - T[:, 2]
-        wall = max(abs(sx * O.HALF_LEN * c - sy * O.HALF_WID * s + x - ROOM / 2) for sx in (-1, 1) for sy in (-1, 1)), \
-            max(abs(sx * O.HALF_LEN * s + sy * O.HALF_WID * c + y - ROOM / 2) for sx in (-1, 1) for sy in (-1, 1))
+        wall = max(abs(ex * c - sy * O.HALF_WID * s + x - ROOM / 2) for ex in (-O.TAIL, O.NOSE) for sy in (-1, 1)), \
+            max(abs(ex * s + sy * O.HALF_WID * c + y - ROOM / 2) for ex in (-O.TAIL, O.NOSE) for sy in (-1, 1))
         hit = set(np.nonzero(gap <= 0)[0].tolist()) | ({-1} if max(wall) >= ROOM / 2 else set())
         for i in hit - touching:
             if i < 0:
-                mine.append(("wall", abs(v))); continue
+                mine.append(("wall", math.hypot(v, vs))); continue
             # speed of the touched spot on the robot towards the thing, and of the thing towards it
             ux, uy = lx[i] - px[i], ly[i] - py[i]; L = math.hypot(ux, uy) or 1.0
-            robot = ((v - w * py[i]) * ux + w * px[i] * uy) / L
+            robot = ((v - w * py[i]) * ux + (vs + w * px[i]) * uy) / L
             tvx, tvy = c * T[i, 4] + s * T[i, 5], -s * T[i, 4] + c * T[i, 5]
             thing = -(tvx * ux + tvy * uy) / L
             if thing > 0.05 and robot < 0.10:
@@ -132,14 +138,21 @@ def room(job):
         want = (0.7 * max(0.0, 1 - abs(e)), float(np.clip(2.5 * e, -1.6, 1.6)))
         if seed % 4 == 3 and t % 10 < 2:
             want = (-0.15, 0.5)                          # sometimes it backs up as well
+        vy = 0.0
         if guard == "new":
-            G.ask(want[0], want[1], t); vx, vz, note = G.decide(t)
+            if seed % 4 in (1, 2):                       # drives at it slantwise, turned up to 80 degrees away from it
+                e += 1.4 * math.sin(t * 0.7)
+                e = (e + math.pi) % (2 * math.pi) - math.pi
+                want = (0.5 * math.cos(e), 0.8 * math.cos(t * 0.7)); G.ask(want[0], want[1], t, 0.5 * math.sin(e))
+            else:
+                G.ask(want[0], want[1], t)
+            vx, vz, vy, note = G.decide(t)
         else:
             k = t - M.l_t < O.LIDAR_KEEP_S
             dx, dy = M.l_xy[k, 0] - M.x, M.l_xy[k, 1] - M.y; ca, sa = math.cos(M.a), math.sin(M.a)
             vx, vz = old_guard(np.column_stack([ca * dx + sa * dy, -sa * dx + ca * dy]), *want)
         stuck += DT * (abs(vx) < 0.02 and abs(vz) < 0.05 and (abs(want[0]) > 0.05 or abs(want[1]) > 0.1))
-        queue[-1] = (vx, vz)
+        queue[-1] = (vx, vz, vy)
     return people, guard, mine, theirs, went, stuck
 
 
